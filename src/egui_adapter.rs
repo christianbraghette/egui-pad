@@ -253,10 +253,8 @@ impl ActionInjector {
             && focused != self.last_focused
             && let Some(id) = focused
         {
-            raw.events.push(accesskit_request(
-                id,
-                accesskit::Action::ScrollIntoView,
-            ));
+            raw.events
+                .push(accesskit_request(id, accesskit::Action::ScrollIntoView));
         }
         self.last_focused = focused;
 
@@ -319,7 +317,8 @@ impl ActionInjector {
                 }
                 Action::Scroll(direction) => {
                     if let Some(id) = focused {
-                        raw.events.push(accesskit_request(id, scroll_action(direction)));
+                        raw.events
+                            .push(accesskit_request(id, scroll_action(direction)));
                     }
                 }
             }
@@ -385,7 +384,10 @@ impl ActionInjector {
         let mut moves = Vec::new();
         raw.events.retain(|event| match event {
             Event::Key {
-                key, modifiers, pressed, ..
+                key,
+                modifiers,
+                pressed,
+                ..
             } if !modifiers.any() => {
                 if let Some(direction) = key_direction(*key) {
                     if *pressed {
@@ -840,17 +842,29 @@ mod tests {
     #[test]
     fn app_actions_are_reported_for_one_pass() {
         let mut h = Harness::new();
-        let app = [Action::Menu, Action::View, Action::PreviousTab, Action::NextTab];
+        let app = [
+            Action::Menu,
+            Action::View,
+            Action::PreviousTab,
+            Action::NextTab,
+        ];
         let (ids, _) = h.pass(vec![], &[DOWN], two_buttons);
         for action in app {
             h.pass(vec![], &[action], two_buttons);
             assert!(h.injector.pressed(action), "{action:?}");
             assert!(app.iter().all(|a| *a == action || !h.injector.pressed(*a)));
-            assert_eq!(h.focused(), Some(ids[0]), "{action:?} leaves the focus alone");
+            assert_eq!(
+                h.focused(),
+                Some(ids[0]),
+                "{action:?} leaves the focus alone"
+            );
             h.pass(vec![], &[], two_buttons);
             assert!(!h.injector.pressed(action), "{action:?} lasts one pass");
         }
-        assert!(!h.injector.pressed(DOWN), "applied by egui-pad, not reported");
+        assert!(
+            !h.injector.pressed(DOWN),
+            "applied by egui-pad, not reported"
+        );
     }
 
     fn alt(key: Key, repeat: bool) -> Event {
@@ -872,7 +886,10 @@ mod tests {
         h.pass(vec![alt(Key::ArrowLeft, false)], &[], two_buttons);
         assert!(h.injector.pressed(Action::PreviousTab));
         h.pass(vec![alt(Key::ArrowRight, true)], &[], two_buttons);
-        assert!(!h.injector.pressed(Action::NextTab), "holding does not repeat tabs");
+        assert!(
+            !h.injector.pressed(Action::NextTab),
+            "holding does not repeat tabs"
+        );
         h.idle(two_buttons);
         assert_eq!(h.focused(), Some(ids[0]));
     }
@@ -893,11 +910,16 @@ mod tests {
         let mut h = Harness::new();
         let mut value = String::from("one two");
         focus_field(&mut h, &mut value);
-        h.pass(vec![], &[Action::Activate], |ui| button_and_field(ui, &mut value));
+        h.pass(vec![], &[Action::Activate], |ui| {
+            button_and_field(ui, &mut value)
+        });
         h.pass(vec![alt(Key::ArrowRight, false)], &[], |ui| {
             button_and_field(ui, &mut value)
         });
-        assert!(!h.injector.pressed(Action::NextTab), "the field gets the keys");
+        assert!(
+            !h.injector.pressed(Action::NextTab),
+            "the field gets the keys"
+        );
         assert!(h.injector.is_editing_text());
     }
 
@@ -907,15 +929,23 @@ mod tests {
         let alt_shift = Modifiers::ALT | Modifiers::SHIFT;
         let right = Action::Scroll(Direction::Right);
         assert_eq!(keys.action_for(Key::ArrowRight, alt_shift), Some(right));
-        assert_eq!(keys.action_for(Key::ArrowRight, Modifiers::ALT), Some(Action::NextTab));
+        assert_eq!(
+            keys.action_for(Key::ArrowRight, Modifiers::ALT),
+            Some(Action::NextTab)
+        );
         let ctrl_alt = Modifiers::ALT | Modifiers::CTRL;
-        assert_eq!(keys.action_for(Key::ArrowRight, ctrl_alt), None, "exact modifiers");
+        assert_eq!(
+            keys.action_for(Key::ArrowRight, ctrl_alt),
+            None,
+            "exact modifiers"
+        );
     }
 
     #[test]
     fn shortcuts_can_be_rebound() {
         let mut keys = KeyMap::default();
-        keys.bindings.push((KeyBinding::new(Modifiers::NONE, Key::F1), Action::Menu));
+        keys.bindings
+            .push((KeyBinding::new(Modifiers::NONE, Key::F1), Action::Menu));
         let mut h = Harness::with_config(InjectorConfig {
             keys,
             ..Default::default()
@@ -1104,7 +1134,10 @@ mod tests {
         h.pass(vec![], &[DOWN], &mut ui_fn);
         h.idle(&mut ui_fn);
         assert_eq!(h.focused(), Some(ids[1]));
-        assert!(h.ctx.text_edit_focused(), "DragValue edits as text on focus");
+        assert!(
+            h.ctx.text_edit_focused(),
+            "DragValue edits as text on focus"
+        );
 
         h.pass(vec![], &[DOWN], &mut ui_fn);
         h.idle(&mut ui_fn);
@@ -1160,7 +1193,9 @@ mod tests {
         assert!(!h.injector.is_editing_text());
         assert!(!h.wants_text_input, "no cursor, no on-screen keyboard");
 
-        h.pass(vec![], &[Action::Activate], |ui| button_and_field(ui, &mut value));
+        h.pass(vec![], &[Action::Activate], |ui| {
+            button_and_field(ui, &mut value)
+        });
         h.idle(|ui| button_and_field(ui, &mut value));
         assert!(h.injector.is_editing_text());
         assert!(h.wants_text_input, "editing asks for text input");
@@ -1170,7 +1205,9 @@ mod tests {
         assert!(value.contains('!'), "typed into the field: {value:?}");
 
         // B closes the editing, keeps the focus, and is not a Back for the app.
-        h.pass(vec![], &[Action::Back], |ui| button_and_field(ui, &mut value));
+        h.pass(vec![], &[Action::Back], |ui| {
+            button_and_field(ui, &mut value)
+        });
         assert!(!h.injector.back_pressed());
         h.idle(|ui| button_and_field(ui, &mut value));
         assert!(!h.injector.is_editing_text());
@@ -1178,7 +1215,9 @@ mod tests {
         assert_eq!(h.focused(), Some(ids[1]));
 
         // Now B is a Back for the app again, and Up leaves the field.
-        h.pass(vec![], &[Action::Back], |ui| button_and_field(ui, &mut value));
+        h.pass(vec![], &[Action::Back], |ui| {
+            button_and_field(ui, &mut value)
+        });
         assert!(h.injector.back_pressed());
         h.pass(vec![], &[UP], |ui| button_and_field(ui, &mut value));
         h.idle(|ui| button_and_field(ui, &mut value));
@@ -1199,16 +1238,29 @@ mod tests {
         focus_field(&mut h, &mut value);
         h.idle(|ui| rect(ui, &mut value));
         assert!(!h.injector.is_editing_text());
-        assert!(h.outlined_as_focused(field), "highlighted while only focused");
+        assert!(
+            h.outlined_as_focused(field),
+            "highlighted while only focused"
+        );
 
         let cursor = |h: &Harness| h.ctx.global_style().visuals.text_cursor.stroke;
-        assert_eq!(cursor(&h), Stroke::NONE, "no text cursor while only focused");
+        assert_eq!(
+            cursor(&h),
+            Stroke::NONE,
+            "no text cursor while only focused"
+        );
 
         h.pass(vec![], &[Action::Activate], |ui| rect(ui, &mut value));
         h.idle(|ui| rect(ui, &mut value));
         assert!(h.injector.is_editing_text());
-        assert!(h.outlined_as_focused(field), "still highlighted while editing");
-        assert_eq!(cursor(&h), Context::default().global_style().visuals.text_cursor.stroke);
+        assert!(
+            h.outlined_as_focused(field),
+            "still highlighted while editing"
+        );
+        assert_eq!(
+            cursor(&h),
+            Context::default().global_style().visuals.text_cursor.stroke
+        );
     }
 
     /// Whether field `id` currently shows a selection (not just a cursor).
@@ -1239,9 +1291,13 @@ mod tests {
         let mut h = Harness::always();
         let mut value = String::new();
         let ids = focus_field(&mut h, &mut value);
-        h.pass(vec![], &[Action::Activate], |ui| button_and_field(ui, &mut value));
+        h.pass(vec![], &[Action::Activate], |ui| {
+            button_and_field(ui, &mut value)
+        });
         assert!(h.injector.is_editing_text());
-        h.pass(vec![], &[Action::Activate], |ui| button_and_field(ui, &mut value));
+        h.pass(vec![], &[Action::Activate], |ui| {
+            button_and_field(ui, &mut value)
+        });
         h.idle(|ui| button_and_field(ui, &mut value));
         assert!(!h.injector.is_editing_text());
         assert_eq!(h.focused(), Some(ids[1]));
@@ -1307,8 +1363,12 @@ mod tests {
         h.pass(vec![Event::PointerMoved(pos)], &[], |ui| {
             ui.text_edit_singleline(&mut value)
         });
-        h.pass(vec![pointer(true)], &[], |ui| ui.text_edit_singleline(&mut value));
-        h.pass(vec![pointer(false)], &[], |ui| ui.text_edit_singleline(&mut value));
+        h.pass(vec![pointer(true)], &[], |ui| {
+            ui.text_edit_singleline(&mut value)
+        });
+        h.pass(vec![pointer(false)], &[], |ui| {
+            ui.text_edit_singleline(&mut value)
+        });
         h.idle(|ui| ui.text_edit_singleline(&mut value));
         assert!(h.ctx.text_edit_focused());
         assert!(h.injector.is_editing_text());

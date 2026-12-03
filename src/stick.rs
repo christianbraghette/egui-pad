@@ -33,10 +33,18 @@ pub fn stick_direction(
     config: &StickConfig,
 ) -> Option<Direction> {
     let (dominant, magnitude) = if x.abs() >= y.abs() {
-        let dir = if x >= 0.0 { Direction::Right } else { Direction::Left };
+        let dir = if x >= 0.0 {
+            Direction::Right
+        } else {
+            Direction::Left
+        };
         (dir, x.abs())
     } else {
-        let dir = if y >= 0.0 { Direction::Up } else { Direction::Down };
+        let dir = if y >= 0.0 {
+            Direction::Up
+        } else {
+            Direction::Down
+        };
         (dir, y.abs())
     };
 

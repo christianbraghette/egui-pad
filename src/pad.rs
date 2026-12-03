@@ -257,7 +257,8 @@ impl Plugin for EguiPad {
         let keys = Intent::of_keys(&input.events, self.injector.is_editing_text());
         self.tracker.on_input(keys, keyboard, focused, &mut events);
         let pushed = Intent::of_actions(&self.actions, false);
-        self.tracker.on_input(pushed, keyboard, focused, &mut events);
+        self.tracker
+            .on_input(pushed, keyboard, focused, &mut events);
         #[cfg(feature = "gilrs")]
         {
             let now = input.time.unwrap_or_else(|| ctx.input(|i| i.time));
@@ -265,10 +266,8 @@ impl Plugin for EguiPad {
             // Not `self.gamepad()`: `self.actions` is borrowed alongside.
             let gamepad = self.gamepad.get_mut().unwrap_or_else(|e| e.into_inner());
             gamepad.poll(now, &mut self.actions);
-            let intent = Intent::of_actions(
-                &self.actions[from_gamepad..],
-                gamepad.navigation_repeated(),
-            );
+            let intent =
+                Intent::of_actions(&self.actions[from_gamepad..], gamepad.navigation_repeated());
             let source = FeedbackSource::Gamepad;
             self.tracker.on_input(intent, source, focused, &mut events);
         }
@@ -328,7 +327,6 @@ mod tests {
         };
         ctx.run_ui(raw, ui_fn).drop_without_applying_deltas();
     }
-
 
     #[test]
     fn directional_first_plugin_focuses_from_the_first_frame() {
@@ -402,11 +400,20 @@ mod tests {
         EguiPad::install(&ctx, PadConfig::directional_first());
         let ids = two_buttons(&ctx, vec![]);
         assert_eq!(ctx.memory(|m| m.focused()), Some(ids[0]));
-        assert!(EguiPad::feedback(&ctx).is_empty(), "automatic focus is not a move");
+        assert!(
+            EguiPad::feedback(&ctx).is_empty(),
+            "automatic focus is not a move"
+        );
 
         two_buttons(&ctx, vec![down()]);
-        assert!(EguiPad::feedback(&ctx).is_empty(), "applied at the end of the pass");
-        assert!(ctx.has_requested_repaint(), "a pass to check the move follows");
+        assert!(
+            EguiPad::feedback(&ctx).is_empty(),
+            "applied at the end of the pass"
+        );
+        assert!(
+            ctx.has_requested_repaint(),
+            "a pass to check the move follows"
+        );
         two_buttons(&ctx, vec![]);
         assert_eq!(ctx.memory(|m| m.focused()), Some(ids[1]));
         let moved = FeedbackEvent {

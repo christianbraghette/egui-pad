@@ -114,7 +114,6 @@ impl ButtonMap {
     }
 }
 
-
 /// A short vibration of the gamepad (force feedback).
 ///
 /// Gamepads have a strong (low frequency) and a weak (high frequency) motor;
@@ -490,7 +489,10 @@ mod tests {
         assert_eq!(map.action_for(Button::North), None);
         assert_eq!(map.action_for(Button::Start), Some(Action::Menu));
         assert_eq!(map.action_for(Button::Select), Some(Action::View));
-        assert_eq!(map.action_for(Button::LeftTrigger2), Some(Action::PreviousTab));
+        assert_eq!(
+            map.action_for(Button::LeftTrigger2),
+            Some(Action::PreviousTab)
+        );
         assert_eq!(map.action_for(Button::RightTrigger2), Some(Action::NextTab));
     }
 
@@ -563,7 +565,11 @@ mod tests {
             }
         );
         assert_eq!(effects[1].kind, BaseEffectType::Weak { magnitude: 0 });
-        assert!(effects.iter().all(|e| e.scheduling.play_for == Ticks::from_ms(200)));
+        assert!(
+            effects
+                .iter()
+                .all(|e| e.scheduling.play_for == Ticks::from_ms(200))
+        );
     }
 
     /// Which steps of `rumble` gilrs plays, simulating its scheduler:
@@ -596,7 +602,11 @@ mod tests {
             duration: Duration::from_millis(ms),
             ..Default::default()
         };
-        assert_eq!(audible_steps(Rumble::default().with_steps(1)), 1, "one 50 ms step");
+        assert_eq!(
+            audible_steps(Rumble::default().with_steps(1)),
+            1,
+            "one 50 ms step"
+        );
         assert_eq!(audible_steps(Rumble::default()), 3);
         assert_eq!(audible_steps(with(0)), 1);
         assert_eq!(audible_steps(with(60)), 2, "rounded up");

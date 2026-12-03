@@ -173,7 +173,11 @@ impl Widgets {
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
                     ui.label("Number box");
-                    ui.add(egui::DragValue::new(&mut self.speed).speed(0.5).suffix(" km/h"));
+                    ui.add(
+                        egui::DragValue::new(&mut self.speed)
+                            .speed(0.5)
+                            .suffix(" km/h"),
+                    );
                 });
                 ui.horizontal(|ui| {
                     ui.label("Another");
@@ -262,7 +266,11 @@ impl Widgets {
             }
         });
         if let Some((row, column)) = self.grid_pressed {
-            ui.label(format!("Pressed {}{}", (b'A' + row as u8) as char, column + 1));
+            ui.label(format!(
+                "Pressed {}{}",
+                (b'A' + row as u8) as char,
+                column + 1
+            ));
         }
     }
 
@@ -396,7 +404,10 @@ mod tests {
     }
 
     fn distinct(visited: &[egui::Id]) -> usize {
-        visited.iter().collect::<std::collections::HashSet<_>>().len()
+        visited
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
     }
 
     #[test]
@@ -411,7 +422,11 @@ mod tests {
         // Like a user: Down, and Right where Down is kept by a widget (the
         // vertical slider) or there is nothing below.
         let reached = distinct(&walk(80, |stuck| {
-            Action::Navigate(if stuck { Direction::Right } else { Direction::Down })
+            Action::Navigate(if stuck {
+                Direction::Right
+            } else {
+                Direction::Down
+            })
         }));
         assert!(reached >= 40, "only {reached} widgets reached");
     }

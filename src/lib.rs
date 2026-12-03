@@ -115,9 +115,9 @@ pub use repeat::{DirectionalRepeat, RepeatConfig};
 pub use stick::{StickConfig, stick_direction};
 
 mod feedback;
-pub use feedback::{Feedback, FeedbackConfig, FeedbackEvent, FeedbackSource};
 #[cfg(feature = "gilrs")]
 pub use feedback::Haptics;
+pub use feedback::{Feedback, FeedbackConfig, FeedbackEvent, FeedbackSource};
 
 #[cfg(feature = "gilrs")]
 mod gamepad;
@@ -132,7 +132,6 @@ mod egui_adapter;
 pub use egui_adapter::{
     ActionInjector, FocusPolicy, InjectorConfig, InputModality, KeyBinding, KeyMap,
 };
-
 
 #[cfg(feature = "egui")]
 mod pad;

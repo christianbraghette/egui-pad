@@ -214,7 +214,12 @@ mod tests {
     fn back_is_reported() {
         let mut tracker = FeedbackTracker::default();
         let mut out = Vec::new();
-        tracker.on_input(Intent::of_actions(&[Action::Back], false), PAD, None, &mut out);
+        tracker.on_input(
+            Intent::of_actions(&[Action::Back], false),
+            PAD,
+            None,
+            &mut out,
+        );
         assert_eq!(out, [event(Feedback::Back, PAD)]);
     }
 
@@ -234,8 +239,14 @@ mod tests {
         let of = |events: &[Event]| Intent::of_keys(events, false);
         assert_eq!(of(&[key(Key::ArrowDown, false, none)]).moves, Some(false));
         assert_eq!(of(&[key(Key::ArrowDown, true, none)]).moves, Some(true));
-        assert_eq!(of(&[key(Key::Tab, false, Modifiers::SHIFT)]).moves, Some(false));
-        assert_eq!(of(&[key(Key::ArrowDown, false, Modifiers::CTRL)]).moves, None);
+        assert_eq!(
+            of(&[key(Key::Tab, false, Modifiers::SHIFT)]).moves,
+            Some(false)
+        );
+        assert_eq!(
+            of(&[key(Key::ArrowDown, false, Modifiers::CTRL)]).moves,
+            None
+        );
         assert!(of(&[key(Key::Enter, false, none)]).activates);
         assert!(of(&[key(Key::Space, false, none)]).activates);
         assert!(of(&[key(Key::Escape, false, none)]).back);

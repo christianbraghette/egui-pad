@@ -84,6 +84,10 @@ mod tests {
         assert_eq!(haptics.rumble_for(&keyboard), None);
         let gamepad = [event(Feedback::Back, FeedbackSource::Gamepad)];
         assert_eq!(haptics.rumble_for(&gamepad), haptics.back);
-        assert_eq!(Haptics::default().rumble_for(&gamepad), None, "off by default");
+        assert_eq!(
+            Haptics::default().rumble_for(&gamepad),
+            None,
+            "off by default"
+        );
     }
 }
