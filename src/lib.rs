@@ -54,7 +54,14 @@
 //! | [`Action::Next`] / [`Action::Previous`] | RB / LB | Tab / Shift+Tab |
 //! | [`Action::Activate`] | A (South) | Enter, Space |
 //! | [`Action::Back`] | B (East) | Escape (only to stop editing a field) |
-//! | [`Action::Scroll`] | right stick | — |
+//! | [`Action::Scroll`] | right stick | Alt + Up / Down, Alt + Shift + Left / Right |
+//! | [`Action::Menu`] | Start | — |
+//! | [`Action::View`] | Select (View) | — |
+//! | [`Action::PreviousTab`] / [`Action::NextTab`] | LT / RT | Alt + Left / Right |
+//!
+//! Back, Menu, View and the tab actions are left to the application, which
+//! reads them with [`EguiPad::back_pressed`] and [`EguiPad::pressed`].
+//! Keyboard shortcuts can be changed or added in [`KeyMap`].
 //!
 //! Gamepad buttons can be remapped at runtime: see [`ButtonMap`],
 //! [`EguiPad::start_button_capture`] and [`EguiPad::set_config`].
@@ -122,7 +129,9 @@ pub use gilrs;
 #[cfg(feature = "egui")]
 mod egui_adapter;
 #[cfg(feature = "egui")]
-pub use egui_adapter::{ActionInjector, FocusPolicy, InjectorConfig, InputModality};
+pub use egui_adapter::{
+    ActionInjector, FocusPolicy, InjectorConfig, InputModality, KeyBinding, KeyMap,
+};
 
 
 #[cfg(feature = "egui")]

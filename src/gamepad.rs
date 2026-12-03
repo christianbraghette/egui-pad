@@ -12,7 +12,10 @@ use crate::{
 /// Which gamepad buttons trigger which [`Action`]. The D-pad always navigates.
 ///
 /// Button names follow gilrs' position-based layout: `South` is A on an Xbox
-/// pad and Cross on a PlayStation pad.
+/// pad and Cross on a PlayStation pad. Note gilrs' names for the shoulder
+/// buttons: `LeftTrigger` / `RightTrigger` are the bumpers (LB / RB, L1 /
+/// R1), while `LeftTrigger2` / `RightTrigger2` are the analog triggers
+/// (LT / RT, L2 / R2), pressed once pulled past 75%.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
@@ -21,6 +24,10 @@ pub struct ButtonMap {
     pub back: Vec<Button>,
     pub next: Vec<Button>,
     pub previous: Vec<Button>,
+    pub menu: Vec<Button>,
+    pub view: Vec<Button>,
+    pub previous_tab: Vec<Button>,
+    pub next_tab: Vec<Button>,
 }
 
 impl Default for ButtonMap {
@@ -28,49 +35,85 @@ impl Default for ButtonMap {
         Self {
             activate: vec![Button::South],
             back: vec![Button::East],
+            // gilrs' "triggers" are the bumpers: RB / LB.
             next: vec![Button::RightTrigger],
             previous: vec![Button::LeftTrigger],
+            menu: vec![Button::Start],
+            view: vec![Button::Select],
+            // The analog triggers: LT / RT.
+            previous_tab: vec![Button::LeftTrigger2],
+            next_tab: vec![Button::RightTrigger2],
         }
     }
 }
 
 impl ButtonMap {
+    /// Every action a gamepad button can be bound to.
+    pub const BINDABLE: [Action; 8] = [
+        Action::Activate,
+        Action::Back,
+        Action::Next,
+        Action::Previous,
+        Action::Menu,
+        Action::View,
+        Action::PreviousTab,
+        Action::NextTab,
+    ];
+
+    /// The buttons bound to `action`; `None` for actions that are not
+    /// bindable (directions and scrolling).
+    pub fn buttons(&self, action: Action) -> Option<&Vec<Button>> {
+        Some(match action {
+            Action::Activate => &self.activate,
+            Action::Back => &self.back,
+            Action::Next => &self.next,
+            Action::Previous => &self.previous,
+            Action::Menu => &self.menu,
+            Action::View => &self.view,
+            Action::PreviousTab => &self.previous_tab,
+            Action::NextTab => &self.next_tab,
+            Action::Navigate(_) | Action::Scroll(_) => return None,
+        })
+    }
+
+    fn buttons_mut(&mut self, action: Action) -> Option<&mut Vec<Button>> {
+        Some(match action {
+            Action::Activate => &mut self.activate,
+            Action::Back => &mut self.back,
+            Action::Next => &mut self.next,
+            Action::Previous => &mut self.previous,
+            Action::Menu => &mut self.menu,
+            Action::View => &mut self.view,
+            Action::PreviousTab => &mut self.previous_tab,
+            Action::NextTab => &mut self.next_tab,
+            Action::Navigate(_) | Action::Scroll(_) => return None,
+        })
+    }
+
     /// The action bound to `button`, if any.
     pub fn action_for(&self, button: Button) -> Option<Action> {
-        [
-            (&self.activate, Action::Activate),
-            (&self.back, Action::Back),
-            (&self.next, Action::Next),
-            (&self.previous, Action::Previous),
-        ]
-        .into_iter()
-        .find(|(buttons, _)| buttons.contains(&button))
-        .map(|(_, action)| action)
+        Self::BINDABLE
+            .into_iter()
+            .find(|action| self.buttons(*action).is_some_and(|b| b.contains(&button)))
     }
 
     /// Binds `button` to `action` only, removing it from any other action.
     /// Directional and scroll actions are not bindable and are ignored.
     pub fn bind(&mut self, action: Action, button: Button) {
-        if matches!(action, Action::Navigate(_) | Action::Scroll(_)) {
+        if self.buttons(action).is_none() {
             return;
         }
-        for list in [
-            &mut self.activate,
-            &mut self.back,
-            &mut self.next,
-            &mut self.previous,
-        ] {
-            list.retain(|b| *b != button);
+        for other in Self::BINDABLE {
+            if let Some(list) = self.buttons_mut(other) {
+                list.retain(|b| *b != button);
+            }
         }
-        let target = match action {
-            Action::Activate => &mut self.activate,
-            Action::Back => &mut self.back,
-            Action::Next => &mut self.next,
-            _ => &mut self.previous,
-        };
-        *target = vec![button];
+        if let Some(list) = self.buttons_mut(action) {
+            *list = vec![button];
+        }
     }
 }
+
 
 /// A short vibration of the gamepad (force feedback).
 ///
@@ -445,6 +488,31 @@ mod tests {
         assert_eq!(map.action_for(Button::RightTrigger), Some(Action::Next));
         assert_eq!(map.action_for(Button::LeftTrigger), Some(Action::Previous));
         assert_eq!(map.action_for(Button::North), None);
+        assert_eq!(map.action_for(Button::Start), Some(Action::Menu));
+        assert_eq!(map.action_for(Button::Select), Some(Action::View));
+        assert_eq!(map.action_for(Button::LeftTrigger2), Some(Action::PreviousTab));
+        assert_eq!(map.action_for(Button::RightTrigger2), Some(Action::NextTab));
+    }
+
+    #[test]
+    fn every_bindable_action_has_a_default_button() {
+        let map = ButtonMap::default();
+        for action in ButtonMap::BINDABLE {
+            let buttons = map.buttons(action).unwrap();
+            assert!(!buttons.is_empty(), "{action:?}");
+            assert!(buttons.iter().all(|b| map.action_for(*b) == Some(action)));
+        }
+    }
+
+    #[test]
+    fn app_actions_can_be_rebound() {
+        let mut map = ButtonMap::default();
+        map.bind(Action::Menu, Button::North);
+        assert_eq!(map.menu, vec![Button::North]);
+        assert_eq!(map.action_for(Button::Start), None);
+        map.bind(Action::NextTab, Button::North);
+        assert!(map.menu.is_empty(), "a button triggers one action only");
+        assert_eq!(map.action_for(Button::North), Some(Action::NextTab));
     }
 
     #[test]

@@ -58,12 +58,20 @@ That's it: your existing UI now works with a gamepad. The plugin hooks into
 egui itself, so it works with any integration (eframe, egui-winit, egui-sdl2,
 macroquad…), not only eframe.
 
-The only gamepad-related question your UI code may want to ask is whether
-the user pressed Back:
+The only gamepad-related questions your UI code may want to ask are about
+the buttons whose meaning depends on the app: Back, Menu (Start), View
+(Select) and the tab buttons (LT / RT). egui-pad reports them and gives them
+no behaviour of its own:
 
 ```rust
 if EguiPad::back_pressed(ui.ctx()) {
     self.screen = Screen::Main;
+}
+if EguiPad::pressed(ui.ctx(), Action::Menu) {
+    self.menu_open = !self.menu_open;
+}
+if EguiPad::pressed(ui.ctx(), Action::NextTab) {
+    self.tab = (self.tab + 1) % TABS;
 }
 ```
 
@@ -83,10 +91,26 @@ EguiPad::install(&cc.egui_ctx, PadConfig::directional_first());
 | Previous | LB                     | Shift+Tab         |
 | Activate | A                      | Enter, Space      |
 | Back     | B                      | Escape stops editing a text field |
-| Scroll   | Right stick            | (none)            |
+| Scroll   | Right stick            | Alt+Up / Alt+Down; Alt+Shift+Left / Right sideways |
+| Menu     | Start                  | (none)            |
+| View     | Select (View)          | (none)            |
+| Previous / next tab | LT / RT     | Alt+Left / Alt+Right |
+
+Back, Menu, View and the tab actions are left to the app: read them with
+`EguiPad::back_pressed` and `EguiPad::pressed`.
+
+Keyboard shortcuts live in `config.injector.keys` (`KeyMap`), where any
+action can be bound to a key and modifiers, e.g. Menu to F1. They do
+nothing while a text field is being edited, where Alt or Ctrl + arrows move
+the cursor by word, and holding one repeats only scrolling. Alt rather than
+Ctrl: Ctrl + arrows are taken by macOS (Spaces, Mission Control), and
+Ctrl + Alt + arrows by many Linux desktops (workspaces) and by AltGr on
+Windows.
 
 Gamepad buttons are named by position, so "A" is the bottom face button
-(Cross on a PlayStation pad).
+(Cross on a PlayStation pad). gilrs calls the bumpers (LB / RB)
+`LeftTrigger` / `RightTrigger`, and the analog triggers (LT / RT)
+`LeftTrigger2` / `RightTrigger2`.
 
 ## Text fields
 

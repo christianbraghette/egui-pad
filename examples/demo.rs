@@ -6,7 +6,8 @@
 //! `cargo run --example demo -- --pointer-first`
 //!
 //! Gamepad: D-pad or left stick to move, A to press, B to go back,
-//! LB / RB for previous / next, right stick to scroll.
+//! LB / RB for previous / next, right stick to scroll, LT / RT to switch
+//! tab, Start for the menu, Select for a controls guide.
 //! Keyboard: arrows, Tab, Enter.
 //!
 //! Text fields work like on a TV: focusing one does not edit it. A / Enter
@@ -16,9 +17,7 @@
 //! the pointer-first variant.
 
 use eframe::egui;
-use egui_pad::{
-    Action, EguiPad, FeedbackEvent, InputModality, PadConfig, Rumble, gilrs::Button,
-};
+use egui_pad::{Action, ButtonMap, EguiPad, FeedbackEvent, InputModality, PadConfig, Rumble};
 
 fn config(pointer_first: bool) -> PadConfig {
     let mut config = if pointer_first {
@@ -83,6 +82,18 @@ enum Screen {
     Controls,
 }
 
+impl Screen {
+    /// The screens as tabs, in the order LT / RT go through them.
+    const TABS: [Screen; 3] = [Screen::Main, Screen::Library, Screen::Controls];
+
+    /// The tab `step` places after this one, wrapping around.
+    fn tab(self, step: isize) -> Screen {
+        let here = Self::TABS.iter().position(|s| *s == self).unwrap_or(0) as isize;
+        let count = Self::TABS.len() as isize;
+        Self::TABS[(here + step).rem_euclid(count) as usize]
+    }
+}
+
 struct Demo {
     screen: Screen,
     volume: f32,
@@ -91,6 +102,10 @@ struct Demo {
     last_pressed: Option<String>,
     player_name: String,
     confirm_reset: bool,
+    /// The menu opened with Start.
+    menu_open: bool,
+    /// The controls guide toggled with Select.
+    show_help: bool,
     /// The action waiting for a gamepad button on the Controls screen.
     binding: Option<Action>,
     /// The result of the last vibration test.
@@ -109,6 +124,8 @@ impl Default for Demo {
             last_pressed: None,
             player_name: "Player 1".to_owned(),
             confirm_reset: false,
+            menu_open: false,
+            show_help: false,
             binding: None,
             vibration: None,
             last_feedback: None,
@@ -119,11 +136,29 @@ impl Default for Demo {
 impl eframe::App for Demo {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // The actions egui-pad leaves to the app. What they do is up to it.
+        let dialog_open = self.confirm_reset || self.menu_open;
         if EguiPad::back_pressed(&ctx) {
             if self.confirm_reset {
                 self.confirm_reset = false;
+            } else if self.menu_open {
+                self.menu_open = false;
             } else {
                 self.screen = Screen::Main;
+            }
+        }
+        if EguiPad::pressed(&ctx, Action::Menu) && !self.confirm_reset {
+            self.menu_open = !self.menu_open;
+        }
+        if EguiPad::pressed(&ctx, Action::View) {
+            self.show_help = !self.show_help;
+        }
+        if !dialog_open {
+            if EguiPad::pressed(&ctx, Action::PreviousTab) {
+                self.screen = self.screen.tab(-1);
+            }
+            if EguiPad::pressed(&ctx, Action::NextTab) {
+                self.screen = self.screen.tab(1);
             }
         }
 
@@ -154,6 +189,14 @@ impl eframe::App for Demo {
             ui.label(format!("Input: {device} · {pad}{editing}{feedback}"));
         });
 
+        if self.show_help {
+            egui::Panel::top("help").show(ui, |ui| {
+                ui.label(
+                    "D-pad / stick: move · A: press · B: back · LB / RB: previous / next ·                      LT / RT: switch tab · Start: menu · Select: this guide.                      Keyboard: Alt + Left / Right switch tab, Alt + Up / Down scroll",
+                );
+            });
+        }
+
         // Each screen gets its own id scope, so that the focus can return to
         // the exact widget it left when coming back to a screen.
         egui::CentralPanel::default().show(ui, |ui| {
@@ -166,6 +209,8 @@ impl eframe::App for Demo {
 
         if self.confirm_reset {
             self.reset_dialog(&ctx);
+        } else if self.menu_open {
+            self.menu(&ctx);
         }
     }
 }
@@ -212,6 +257,25 @@ impl Demo {
         if let Some(name) = &self.last_pressed {
             ui.label(format!("Last pressed: {name}"));
         }
+    }
+
+    fn menu(&mut self, ctx: &egui::Context) {
+        egui::Modal::new(egui::Id::unique("menu")).show(ctx, |ui| {
+            ui.heading("Menu");
+            for (name, screen) in [
+                ("Settings", Screen::Main),
+                ("Library", Screen::Library),
+                ("Controls", Screen::Controls),
+            ] {
+                if ui.button(name).clicked() {
+                    self.screen = screen;
+                    self.menu_open = false;
+                }
+            }
+            if ui.button("Close").clicked() {
+                self.menu_open = false;
+            }
+        });
     }
 
     fn reset_dialog(&mut self, ctx: &egui::Context) {
@@ -273,16 +337,11 @@ impl Demo {
             return;
         };
         let buttons = &config.gamepad.buttons;
-        let rows: [(&str, Action, &[Button]); 4] = [
-            ("Activate", Action::Activate, &buttons.activate),
-            ("Back", Action::Back, &buttons.back),
-            ("Next", Action::Next, &buttons.next),
-            ("Previous", Action::Previous, &buttons.previous),
-        ];
 
         egui::Grid::new("bindings").striped(true).show(ui, |ui| {
-            for (name, action, bound) in rows {
-                ui.label(name);
+            for action in ButtonMap::BINDABLE {
+                let bound = buttons.buttons(action).cloned().unwrap_or_default();
+                ui.label(format!("{action:?}"));
                 let text = if self.binding == Some(action) {
                     "Press a gamepad button…".to_owned()
                 } else {

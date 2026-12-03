@@ -34,8 +34,29 @@ pub enum Action {
     Activate,
     /// Go back: close a popup, leave a screen. Handled by the application.
     Back,
+    /// Open the main menu, or pause. Handled by the application.
+    Menu,
+    /// A secondary view: options, details, a different layout. Handled by
+    /// the application.
+    View,
+    /// Switch to the previous tab or page. Handled by the application.
+    PreviousTab,
+    /// Switch to the next tab or page. Handled by the application.
+    NextTab,
     /// Scroll the area that contains the focused widget, one step, without
     /// moving the focus. The direction is the one the view moves in:
     /// `Down` reveals content further down.
     Scroll(Direction),
+}
+
+impl Action {
+    /// Whether the application decides what the action does, rather than the
+    /// UI library: [`Action::Back`], [`Action::Menu`], [`Action::View`],
+    /// [`Action::PreviousTab`] and [`Action::NextTab`].
+    pub fn is_handled_by_app(self) -> bool {
+        matches!(
+            self,
+            Action::Back | Action::Menu | Action::View | Action::PreviousTab | Action::NextTab
+        )
+    }
 }

@@ -91,7 +91,7 @@ pub struct EguiPad {
 impl EguiPad {
     pub fn new(config: PadConfig) -> Self {
         Self {
-            injector: ActionInjector::new(config.injector),
+            injector: ActionInjector::new(config.injector.clone()),
             #[cfg(feature = "gilrs")]
             gamepad: Mutex::new(GamepadInput::new(config.gamepad.clone())),
             config,
@@ -116,6 +116,24 @@ impl EguiPad {
     /// `false` if egui-pad is not installed.
     pub fn back_pressed(ctx: &Context) -> bool {
         Self::with(ctx, |pad| pad.injector.back_pressed())
+    }
+
+    /// Whether `action` was triggered in the current pass, for the actions
+    /// the application handles: [`Action::Back`], [`Action::Menu`] (Start),
+    /// [`Action::View`] (Select), [`Action::PreviousTab`] and
+    /// [`Action::NextTab`] (LT / RT). egui-pad gives them no behaviour of its
+    /// own. `false` for other actions, and if egui-pad is not installed.
+    ///
+    /// ```no_run
+    /// # let ctx = egui::Context::default();
+    /// # let mut tab = 0_usize;
+    /// use egui_pad::{Action, EguiPad};
+    /// if EguiPad::pressed(&ctx, Action::NextTab) {
+    ///     tab = (tab + 1) % 3;
+    /// }
+    /// ```
+    pub fn pressed(ctx: &Context, action: Action) -> bool {
+        Self::with(ctx, |pad| pad.injector.pressed(action))
     }
 
     /// The kind of device used most recently. Useful to show button hints
@@ -158,7 +176,7 @@ impl EguiPad {
     /// button. The gamepad connection and focus history are kept.
     pub fn set_config(ctx: &Context, config: PadConfig) {
         Self::with(ctx, |pad| {
-            pad.injector.set_config(config.injector);
+            pad.injector.set_config(config.injector.clone());
             #[cfg(feature = "gilrs")]
             pad.gamepad().set_config(config.gamepad.clone());
             pad.config = config;

@@ -84,6 +84,13 @@ adattatori per altri framework.
 | `Activate` | A (South) | Invio / Spazio | Invio |
 | `Back` | B (East) | — | flag `back_pressed()` letto dall'app |
 | `Scroll(dir)` | stick destro | — | richiesta AccessKit `ScrollUp/Down/…` sul widget con il focus |
+| `Menu` | Start | — | nessuno: `pressed(Menu)` letto dall'app |
+| `View` | Select (View) | — | nessuno: `pressed(View)` letto dall'app |
+| `PreviousTab` / `NextTab` | LT / RT | — | nessuno: `pressed(…)` letto dall'app |
+
+Nota sui nomi di gilrs: `LeftTrigger` / `RightTrigger` sono i dorsali
+(LB / RB), `LeftTrigger2` / `RightTrigger2` i grilletti analogici (LT / RT),
+che gilrs considera premuti oltre il 75% della corsa.
 
 ### Uso previsto
 
@@ -220,6 +227,19 @@ Limiti noti:
       (`PadConfig::feedback`, tutto acceso di default: gli eventi non fanno
       nulla finché l'app non li legge). La riproduzione dei suoni resta
       all'app: si è scelto di non includere una libreria audio.
+- [x] **Azioni per l'app**: `Menu` (Start), `View` (Select),
+      `PreviousTab` / `NextTab` (LT / RT). egui-pad non dà loro nessun
+      comportamento: l'app le legge con `EguiPad::pressed`, come Back con
+      `back_pressed`. Rimappabili come le altre (`ButtonMap::BINDABLE`).
+      Sulla tastiera (`KeyMap`, configurabile, qualunque azione su tasto e
+      modificatori): Alt + Sinistra / Destra per le schede, Alt + Su / Giù per
+      lo scroll, Alt + Shift + Sinistra / Destra per lo scroll laterale.
+      Alt e non Ctrl: Ctrl + frecce sono di macOS (Spaces, Mission Control),
+      Ctrl + Alt + frecce dei workspace su molti desktop Linux e di AltGr su
+      Windows. Le scorciatoie non valgono mentre si modifica un campo (lì Alt
+      o Ctrl + frecce spostano il cursore di una parola); tenerle premute
+      ripete solo lo scroll. Nella demo: LT / RT cambiano schermata, Start apre un
+      menu, Select mostra la guida ai comandi.
 - [ ] Adattatori per altri framework sopra lo stesso core: rimandati finché
       non serve un framework preciso. Il core (`Action`, ripetizione, stick)
       e `GamepadInput` sono già indipendenti da egui.

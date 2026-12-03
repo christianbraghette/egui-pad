@@ -32,8 +32,74 @@ pub enum FocusPolicy {
     Always,
 }
 
+/// A key together with the exact modifiers that must be held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct KeyBinding {
+    pub modifiers: Modifiers,
+    pub key: Key,
+}
+
+impl KeyBinding {
+    pub const fn new(modifiers: Modifiers, key: Key) -> Self {
+        Self { modifiers, key }
+    }
+
+    fn matches(&self, key: Key, modifiers: Modifiers) -> bool {
+        self.key == key && modifiers.matches_exact(self.modifiers)
+    }
+}
+
+/// Keyboard shortcuts for actions that have no key in egui. By default:
+///
+/// - Alt + Left / Right: previous / next tab;
+/// - Alt + Up / Down: scroll up / down;
+/// - Alt + Shift + Left / Right: scroll sideways (Shift turns scrolling
+///   sideways, as with the mouse wheel).
+///
+/// Alt rather than Ctrl: Ctrl + arrows are taken by macOS (Spaces, Mission
+/// Control), and Ctrl + Alt + arrows by many Linux desktops (workspaces) and
+/// by AltGr on Windows. Any [`Action`] can be bound, e.g. [`Action::Menu`].
+///
+/// Shortcuts do nothing while a text field is being edited, where Alt (or
+/// Ctrl) + arrows move the text cursor by word. Holding a shortcut repeats
+/// only scrolling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
+pub struct KeyMap {
+    pub bindings: Vec<(KeyBinding, Action)>,
+}
+
+impl Default for KeyMap {
+    fn default() -> Self {
+        let alt = |key| KeyBinding::new(Modifiers::ALT, key);
+        let alt_shift = |key| KeyBinding::new(Modifiers::ALT | Modifiers::SHIFT, key);
+        Self {
+            bindings: vec![
+                (alt(Key::ArrowLeft), Action::PreviousTab),
+                (alt(Key::ArrowRight), Action::NextTab),
+                (alt(Key::ArrowUp), Action::Scroll(Direction::Up)),
+                (alt(Key::ArrowDown), Action::Scroll(Direction::Down)),
+                (alt_shift(Key::ArrowLeft), Action::Scroll(Direction::Left)),
+                (alt_shift(Key::ArrowRight), Action::Scroll(Direction::Right)),
+            ],
+        }
+    }
+}
+
+impl KeyMap {
+    /// The action bound to `key` with `modifiers`, if any.
+    pub fn action_for(&self, key: Key, modifiers: Modifiers) -> Option<Action> {
+        self.bindings
+            .iter()
+            .find(|(binding, _)| binding.matches(key, modifiers))
+            .map(|(_, action)| *action)
+    }
+}
+
 /// Configuration for [`ActionInjector`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 pub struct InjectorConfig {
@@ -48,6 +114,8 @@ pub struct InjectorConfig {
     /// Scroll the focused widget into view when focus moves by keyboard or
     /// gamepad.
     pub scroll_to_focus: bool,
+    /// Keyboard shortcuts for tabs, scrolling and other actions.
+    pub keys: KeyMap,
 }
 
 impl Default for InjectorConfig {
@@ -57,6 +125,7 @@ impl Default for InjectorConfig {
             focus_on_first_arrow: true,
             restore_focus: true,
             scroll_to_focus: true,
+            keys: KeyMap::default(),
         }
     }
 }
@@ -89,7 +158,8 @@ pub struct ActionInjector {
     config: InjectorConfig,
     modality: InputModality,
     last_focused: Option<Id>,
-    back_pressed: bool,
+    /// The actions for the application that arrived for the pass being run.
+    pressed: Vec<Action>,
     /// Recently focused widgets, oldest first.
     history: VecDeque<Id>,
     /// The first directional input of the pass, if any.
@@ -140,7 +210,14 @@ impl ActionInjector {
     /// Whether [`Action::Back`] arrived for the pass being run. A Back that
     /// stops editing a text field does not count.
     pub fn back_pressed(&self) -> bool {
-        self.back_pressed
+        self.pressed(Action::Back)
+    }
+
+    /// Whether `action`, one the application handles (see
+    /// [`Action::is_handled_by_app`]), arrived for the pass being run.
+    /// Always `false` for the other actions, which egui-pad applies itself.
+    pub fn pressed(&self, action: Action) -> bool {
+        self.pressed.contains(&action)
     }
 
     /// Whether a text field is being edited: the moment to show an
@@ -163,7 +240,7 @@ impl ActionInjector {
     /// focused widget).
     pub fn inject(&mut self, ctx: &Context, raw: &mut RawInput, actions: &[Action]) -> bool {
         let events_before = raw.events.len();
-        self.back_pressed = false;
+        self.pressed.clear();
         self.navigation = None;
         self.move_out_of_text = None;
         self.update_modality(&raw.events, actions);
@@ -199,13 +276,17 @@ impl ActionInjector {
             self.editing = text_field;
         }
         let mut changed = false;
+        let mut actions = actions.to_vec();
+        if self.editing.is_none() {
+            changed |= self.take_shortcuts(raw, &mut actions);
+        }
         if self.is_parked(text_field) {
             changed |= self.filter_keys_while_parked(raw, text_field);
         } else if self.editing.is_some() {
             changed |= self.filter_keys_while_editing(raw);
         }
 
-        for action in actions {
+        for action in &actions {
             match *action {
                 Action::Navigate(direction) => {
                     self.navigation.get_or_insert(direction);
@@ -230,8 +311,11 @@ impl ActionInjector {
                     // First Back closes the editing, like closing the
                     // keyboard on a TV. Not Escape: in egui it drops the focus.
                     if self.editing.take().is_none() {
-                        self.back_pressed = true;
+                        self.pressed.push(Action::Back);
                     }
+                }
+                Action::Menu | Action::View | Action::PreviousTab | Action::NextTab => {
+                    self.pressed.push(*action);
                 }
                 Action::Scroll(direction) => {
                     if let Some(id) = focused {
@@ -263,6 +347,34 @@ impl ActionInjector {
             }
             _ => {}
         }
+    }
+
+    /// Removes the presses of [`InjectorConfig::keys`] from `raw` and appends
+    /// their actions to `actions`.
+    fn take_shortcuts(&self, raw: &mut RawInput, actions: &mut Vec<Action>) -> bool {
+        let before = raw.events.len();
+        let keys = &self.config.keys;
+        raw.events.retain(|event| {
+            let Event::Key {
+                key,
+                pressed,
+                repeat,
+                modifiers,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            let Some(action) = keys.action_for(*key, *modifiers) else {
+                return true;
+            };
+            // Holding a shortcut repeats scrolling only, not e.g. tabs.
+            if *pressed && (!*repeat || matches!(action, Action::Scroll(_))) {
+                actions.push(action);
+            }
+            false
+        });
+        raw.events.len() != before
     }
 
     /// Keyboard on a focused text field that is not being edited: arrows move
@@ -723,6 +835,96 @@ mod tests {
         assert_eq!(h.focused(), Some(ids[0]));
         h.pass(vec![], &[], two_buttons);
         assert!(!h.injector.back_pressed());
+    }
+
+    #[test]
+    fn app_actions_are_reported_for_one_pass() {
+        let mut h = Harness::new();
+        let app = [Action::Menu, Action::View, Action::PreviousTab, Action::NextTab];
+        let (ids, _) = h.pass(vec![], &[DOWN], two_buttons);
+        for action in app {
+            h.pass(vec![], &[action], two_buttons);
+            assert!(h.injector.pressed(action), "{action:?}");
+            assert!(app.iter().all(|a| *a == action || !h.injector.pressed(*a)));
+            assert_eq!(h.focused(), Some(ids[0]), "{action:?} leaves the focus alone");
+            h.pass(vec![], &[], two_buttons);
+            assert!(!h.injector.pressed(action), "{action:?} lasts one pass");
+        }
+        assert!(!h.injector.pressed(DOWN), "applied by egui-pad, not reported");
+    }
+
+    fn alt(key: Key, repeat: bool) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat,
+            modifiers: Modifiers::ALT,
+        }
+    }
+
+    #[test]
+    fn alt_arrows_switch_tabs_and_keep_the_focus() {
+        let mut h = Harness::new();
+        let (ids, _) = h.pass(vec![], &[DOWN], two_buttons);
+        h.pass(vec![alt(Key::ArrowRight, false)], &[], two_buttons);
+        assert!(h.injector.pressed(Action::NextTab));
+        h.pass(vec![alt(Key::ArrowLeft, false)], &[], two_buttons);
+        assert!(h.injector.pressed(Action::PreviousTab));
+        h.pass(vec![alt(Key::ArrowRight, true)], &[], two_buttons);
+        assert!(!h.injector.pressed(Action::NextTab), "holding does not repeat tabs");
+        h.idle(two_buttons);
+        assert_eq!(h.focused(), Some(ids[0]));
+    }
+
+    #[test]
+    fn alt_arrows_scroll() {
+        let mut h = Harness::new();
+        h.pass(vec![], &[DOWN], long_list);
+        let before = h.idle(long_list);
+        h.pass(vec![alt(Key::ArrowDown, false)], &[], long_list);
+        h.pass(vec![alt(Key::ArrowDown, true)], &[], long_list);
+        let after = h.idle(long_list);
+        assert!(after > before, "offset {before} -> {after}");
+    }
+
+    #[test]
+    fn alt_arrows_move_by_word_while_editing() {
+        let mut h = Harness::new();
+        let mut value = String::from("one two");
+        focus_field(&mut h, &mut value);
+        h.pass(vec![], &[Action::Activate], |ui| button_and_field(ui, &mut value));
+        h.pass(vec![alt(Key::ArrowRight, false)], &[], |ui| {
+            button_and_field(ui, &mut value)
+        });
+        assert!(!h.injector.pressed(Action::NextTab), "the field gets the keys");
+        assert!(h.injector.is_editing_text());
+    }
+
+    #[test]
+    fn shift_turns_scrolling_sideways() {
+        let keys = KeyMap::default();
+        let alt_shift = Modifiers::ALT | Modifiers::SHIFT;
+        let right = Action::Scroll(Direction::Right);
+        assert_eq!(keys.action_for(Key::ArrowRight, alt_shift), Some(right));
+        assert_eq!(keys.action_for(Key::ArrowRight, Modifiers::ALT), Some(Action::NextTab));
+        let ctrl_alt = Modifiers::ALT | Modifiers::CTRL;
+        assert_eq!(keys.action_for(Key::ArrowRight, ctrl_alt), None, "exact modifiers");
+    }
+
+    #[test]
+    fn shortcuts_can_be_rebound() {
+        let mut keys = KeyMap::default();
+        keys.bindings.push((KeyBinding::new(Modifiers::NONE, Key::F1), Action::Menu));
+        let mut h = Harness::with_config(InjectorConfig {
+            keys,
+            ..Default::default()
+        });
+        h.pass(vec![], &[DOWN], two_buttons);
+        h.pass(vec![key(Key::F1)], &[], two_buttons);
+        assert!(h.injector.pressed(Action::Menu));
+        h.pass(vec![alt(Key::ArrowRight, false)], &[], two_buttons);
+        assert!(h.injector.pressed(Action::NextTab), "defaults still there");
     }
 
     #[test]
