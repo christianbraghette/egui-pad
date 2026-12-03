@@ -158,6 +158,88 @@ impl EguiPad {
         Self::with(ctx, |pad| pad.injector.modality())
     }
 
+    /// Makes the widgets added by `add_contents` a focus group: an area of
+    /// the screen, such as a sidebar or a toolbar, that the arrows move
+    /// through as a unit.
+    ///
+    /// - The arrows move inside the group first.
+    /// - With nothing further inside, they leave it as one block: from the
+    ///   bottom of a sidebar, Down goes below the sidebar, not to the
+    ///   content beside it; from content lower than every sidebar item,
+    ///   Left still reaches the sidebar.
+    /// - Entering a group gives the focus back to the widget in it that had
+    ///   it last (e.g. the selected folder), else to the closest.
+    ///
+    /// The layout does not change: `add_contents` runs in `ui` itself.
+    /// Groups can be nested. `id_salt` must be unique among the groups of
+    /// `ui`.
+    ///
+    /// ```no_run
+    /// # let ui: &mut egui::Ui = todo!();
+    /// ui.horizontal_top(|ui| {
+    ///     egui_pad::EguiPad::group(ui, "folders", |ui| {
+    ///         ui.vertical(|ui| {
+    ///             let _ = ui.button("Inbox");
+    ///             let _ = ui.button("Sent");
+    ///         });
+    ///     });
+    ///     egui_pad::EguiPad::group(ui, "messages", |ui| {
+    ///         ui.vertical(|ui| {
+    ///             let _ = ui.button("Hello");
+    ///         });
+    ///     });
+    /// });
+    /// ```
+    pub fn group<R>(
+        ui: &mut Ui,
+        id_salt: impl std::hash::Hash + std::fmt::Debug,
+        add_contents: impl FnOnce(&mut Ui) -> R,
+    ) -> R {
+        let id = ui.scope_id().with(id_salt);
+        let layer = ui.layer_id();
+        let ctx = ui.ctx().clone();
+        let count = || ctx.viewport(|v| v.this_pass.widgets.get_layer(layer).count());
+        let start = count();
+        let inner = add_contents(ui);
+        let members: Vec<egui::Id> = ctx.viewport(|v| {
+            v.this_pass
+                .widgets
+                .get_layer(layer)
+                .skip(start)
+                .map(|w| w.id)
+                .collect()
+        });
+        Self::with(&ctx, |pad| pad.injector.add_group(id, members));
+        inner
+    }
+
+    /// For custom widgets that use arrow keys (a knob turned with Left /
+    /// Right, a list moved with Up / Down): call it every pass while the
+    /// widget `id` has the focus, in place of egui's
+    /// `Memory::set_focus_lock_filter`. It sets egui's filter and tells
+    /// egui-pad, which then leaves the focus on the widget for those arrows.
+    /// egui's own sliders and text fields need nothing.
+    ///
+    /// ```no_run
+    /// # let ctx = egui::Context::default();
+    /// # let response: egui::Response = todo!();
+    /// # let mut value = 0;
+    /// if response.has_focus() {
+    ///     let horizontal = egui::EventFilter {
+    ///         horizontal_arrows: true,
+    ///         ..Default::default()
+    ///     };
+    ///     egui_pad::EguiPad::set_focus_lock_filter(&ctx, response.id, horizontal);
+    ///     if ctx.input(|i| i.key_pressed(egui::Key::ArrowRight)) {
+    ///         value += 1;
+    ///     }
+    /// }
+    /// ```
+    pub fn set_focus_lock_filter(ctx: &Context, id: egui::Id, filter: egui::EventFilter) {
+        ctx.memory_mut(|m| m.set_focus_lock_filter(id, filter));
+        Self::with(ctx, |pad| pad.injector.set_focus_lock_filter(id, filter));
+    }
+
     /// Whether a text field is being edited (after A, Enter, a click or
     /// typing): the moment to show the application's own on-screen keyboard,
     /// if it has one. A focused field that is not being edited only holds the
@@ -551,6 +633,58 @@ mod tests {
         field(&ctx);
         assert!(!EguiPad::is_editing_text(&ctx));
         assert_eq!(EguiPad::feedback(&ctx), feedback_of(Feedback::Back));
+    }
+
+    /// A panel group holding two row groups, and a button below the panel.
+    fn nested_groups(ui: &mut Ui) -> [Id; 5] {
+        let mut ids = [Id::NULL; 5];
+        EguiPad::group(ui, "panel", |ui| {
+            EguiPad::group(ui, "top", |ui| {
+                ui.horizontal(|ui| {
+                    ids[0] = ui.button("Top left").id;
+                    ids[1] = ui.button("Top right").id;
+                });
+            });
+            EguiPad::group(ui, "bottom", |ui| {
+                ui.horizontal(|ui| {
+                    ids[2] = ui.button("Bottom left").id;
+                    ids[3] = ui.button("Bottom right").id;
+                });
+            });
+        });
+        ids[4] = ui.button("Outside").id;
+        ids
+    }
+
+    #[test]
+    fn nested_groups_are_left_level_by_level() {
+        let ctx = Context::default();
+        EguiPad::install(&ctx, PadConfig::directional_first());
+        let mut ids = [Id::NULL; 5];
+        run(&ctx, |ui| ids = nested_groups(ui));
+        let pass = |action: Option<Action>| {
+            if let Some(action) = action {
+                EguiPad::push_action(&ctx, action);
+            }
+            for _ in 0..3 {
+                run(&ctx, |ui| {
+                    nested_groups(ui);
+                });
+            }
+            ctx.memory(|m| m.focused())
+        };
+        let press = |d| Some(Action::Navigate(d));
+        use crate::Direction::{Down, Left, Right, Up};
+        assert_eq!(pass(None), Some(ids[0]));
+        assert_eq!(pass(press(Right)), Some(ids[1]));
+        // Out of the top row into the bottom one, below.
+        assert_eq!(pass(press(Down)), Some(ids[3]));
+        assert_eq!(pass(press(Left)), Some(ids[2]));
+        // Out of the bottom row and of the panel.
+        assert_eq!(pass(press(Down)), Some(ids[4]));
+        // Back into the panel: its bottom group, where the focus was.
+        assert_eq!(pass(press(Up)), Some(ids[2]));
+        assert_eq!(pass(press(Up)), Some(ids[1]), "the top group remembers too");
     }
 
     #[cfg(feature = "serde")]

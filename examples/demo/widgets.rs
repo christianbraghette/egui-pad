@@ -395,7 +395,11 @@ mod tests {
         );
         screen.focus("Cherry");
         assert_eq!(screen.after(&[Up]).as_deref(), Some("Checkbox"));
-        assert_eq!(screen.after(&[Down]).as_deref(), Some("Apple"), "the radio");
+        assert_eq!(
+            screen.after(&[Down]).as_deref(),
+            Some("Cherry"),
+            "back where it came from"
+        );
     }
 
     #[test]

@@ -128,6 +128,53 @@ Gamepad buttons are named by position, so "A" is the bottom face button
 `LeftTrigger` / `RightTrigger`, and the analog triggers (LT / RT)
 `LeftTrigger2` / `RightTrigger2`.
 
+## Arrow navigation and custom widgets
+
+egui-pad moves the focus with the arrows itself:
+
+- Up and down go to the next row; left and right to the next column of
+  the same row, stopping at its end.
+- In the next row or column, the widget most in line wins (the top one of
+  a column beside a tall card, on a tie); with none in line, the closest.
+- Pressing the opposite direction right after a move goes back where the
+  focus came from, even across rows of different lengths.
+- Disabled widgets are skipped; an open popup keeps the focus inside.
+
+Custom widgets work like any other as long as they take the focus (sense
+clicks or drags). A custom widget that uses arrow keys itself, say a knob
+turned with Left / Right, says so every pass while it has the focus, in
+place of egui's `Memory::set_focus_lock_filter`:
+
+```rust
+if response.has_focus() {
+    let filter = egui::EventFilter { horizontal_arrows: true, ..Default::default() };
+    EguiPad::set_focus_lock_filter(ui.ctx(), response.id, filter);
+    // read Left / Right with ui.input(...)
+}
+```
+
+egui's own sliders and text fields need nothing. A widget that consumes
+the keys it uses (`count_and_consume_key`) needs nothing either.
+
+### Focus groups
+
+Some layouts need a hint: in a sidebar beside a list, the last message
+can sit lower than every folder, so nothing is on its left. Wrap each
+area in a focus group:
+
+```rust
+ui.horizontal_top(|ui| {
+    EguiPad::group(ui, "folders", |ui| folders(ui));
+    EguiPad::group(ui, "messages", |ui| messages(ui));
+});
+```
+
+The arrows move inside a group first. With nothing further inside, they
+leave it as one block: Left from any message reaches the folders, and Down
+from the last folder goes below the sidebar, not to the messages beside
+it. Entering a group gives the focus back to the widget in it that had it
+last. Groups do not change the layout, and can be nested.
+
 ## Text fields
 
 With keyboard or gamepad, a text field (or the number box of a slider or
@@ -313,6 +360,9 @@ tab bar:
   (single line, password, multi-line), menus and a colour picker, a grid,
   a horizontally scrolling strip, collapsing sections, a disabled section
   and a floating window.
+- **Custom**: widgets drawn by hand (a knob and a star rating that use
+  Left / Right), wrapped tiles, a sidebar with content, masonry columns,
+  and right-to-left and centred layouts.
 - **Library**: a long scrolling list.
 - **Controls**: button remapping, haptic feedback and sounds.
 

@@ -16,6 +16,7 @@
 //! In the browser: see `web/README.md`. Add `?pointer-first` to the URL for
 //! the pointer-first variant.
 
+mod custom;
 #[cfg(test)]
 mod harness;
 mod sounds;
@@ -84,15 +85,17 @@ enum Screen {
     #[default]
     Main,
     Widgets,
+    Custom,
     Library,
     Controls,
 }
 
 impl Screen {
     /// The screens as tabs, in the order LT / RT go through them.
-    const TABS: [Screen; 4] = [
+    const TABS: [Screen; 5] = [
         Screen::Main,
         Screen::Widgets,
+        Screen::Custom,
         Screen::Library,
         Screen::Controls,
     ];
@@ -101,6 +104,7 @@ impl Screen {
         match self {
             Screen::Main => "Settings",
             Screen::Widgets => "Widgets",
+            Screen::Custom => "Custom",
             Screen::Library => "Library",
             Screen::Controls => "Controls",
         }
@@ -136,6 +140,8 @@ struct Demo {
     last_feedback: Option<FeedbackEvent>,
     /// A tone for each feedback event.
     sounds: sounds::Sounds,
+    /// The screen with custom widgets and layouts.
+    custom: custom::Custom,
 }
 
 impl Default for Demo {
@@ -155,6 +161,7 @@ impl Default for Demo {
             vibration: None,
             last_feedback: None,
             sounds: sounds::Sounds::new(),
+            custom: custom::Custom::default(),
         }
     }
 }
@@ -244,6 +251,7 @@ impl eframe::App for Demo {
             ui.push_id(self.screen, |ui| match self.screen {
                 Screen::Main => self.main_screen(ui),
                 Screen::Widgets => self.widgets.ui(ui),
+                Screen::Custom => self.custom.ui(ui),
                 Screen::Library => self.library_screen(ui),
                 Screen::Controls => self.controls_screen(ui),
             });
@@ -440,8 +448,8 @@ mod tests {
         let mut demo = Demo::default();
         let mut screen = Harness::new(|ui| demo.main_screen(ui));
         screen.focus("Medium");
-        // The button below it, on the row of screen buttons.
-        assert_eq!(screen.after(&[Down]).as_deref(), Some("Widgets →"));
+        // The button below it most in line with it.
+        assert_eq!(screen.after(&[Down]).as_deref(), Some("Open library →"));
         screen.focus("Medium");
         assert_eq!(screen.after(&[Up]).as_deref(), Some("Subtitles"));
         screen.focus("Medium");

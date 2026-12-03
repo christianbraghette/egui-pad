@@ -14,6 +14,16 @@ impl Direction {
     pub fn is_backwards(self) -> bool {
         matches!(self, Direction::Up | Direction::Left)
     }
+
+    /// The direction back: Up for Down, Left for Right…
+    pub fn opposite(self) -> Self {
+        match self {
+            Direction::Up => Direction::Down,
+            Direction::Down => Direction::Up,
+            Direction::Left => Direction::Right,
+            Direction::Right => Direction::Left,
+        }
+    }
 }
 
 /// A device-independent UI action.

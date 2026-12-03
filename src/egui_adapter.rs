@@ -1,11 +1,17 @@
 use std::collections::VecDeque;
 
 use egui::{
-    Context, Event, FocusDirection, Id, Key, Modifiers, PlatformOutput, RawInput, Stroke,
+    Context, Event, EventFilter, FocusDirection, Id, Key, Modifiers, PlatformOutput, RawInput,
+    Stroke,
     accesskit::{self, ActionRequest, TreeId},
 };
 
-use crate::{Action, Direction, spatial};
+use std::collections::HashMap;
+
+use crate::{
+    Action, Direction,
+    navigator::{self, Group, is_popup_layer},
+};
 
 /// The kind of device the user is currently driving the UI with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -169,6 +175,19 @@ pub struct ActionInjector {
     last_focused: Option<Id>,
     /// The actions for the application that arrived for the pass being run.
     pressed: Vec<Action>,
+    /// The last move egui-pad made: from, to, and its direction. Pressing
+    /// the opposite direction right after goes back where it came from,
+    /// even where the rules would pick another widget (e.g. from the end of
+    /// a long row down to a short one and back).
+    last_move: Option<(Id, Id, Direction)>,
+    /// The focus groups of the pass being run (see
+    /// [`ActionInjector::add_group`]).
+    groups: Vec<Group>,
+    /// For each focus group, the widget in it that had the focus last.
+    remembered: HashMap<Id, Id>,
+    /// The focus filters widgets set in the pass being run, with
+    /// [`ActionInjector::set_focus_lock_filter`].
+    locks: Vec<(Id, EventFilter)>,
     /// Recently focused widgets, oldest first.
     history: VecDeque<Id>,
     /// The first directional input of the pass, if any.
@@ -236,6 +255,26 @@ impl ActionInjector {
         self.pressed.contains(&action)
     }
 
+    /// Tells egui-pad that the focused widget `id` uses the arrows of
+    /// `filter` (e.g. a custom knob that turns with Left / Right), so they
+    /// do not move the focus away from it. Call it every pass while the
+    /// widget has the focus, as egui's `Memory::set_focus_lock_filter`, which
+    /// egui-pad cannot read. egui's sliders and text fields need nothing.
+    pub fn set_focus_lock_filter(&mut self, id: Id, filter: EventFilter) {
+        self.locks.push((id, filter));
+    }
+
+    /// Adds a focus group to the pass being run: `members`, the widgets
+    /// added inside it. The arrows move through a group first; leaving it,
+    /// the group moves as one block, and entering a group goes back to the
+    /// widget in it that had the focus last.
+    pub fn add_group(&mut self, id: Id, members: impl IntoIterator<Item = Id>) {
+        self.groups.push(Group {
+            id,
+            members: members.into_iter().collect(),
+        });
+    }
+
     /// Whether a text field is being edited: the moment to show an
     /// on-screen keyboard, if the application has its own.
     pub fn is_editing_text(&self) -> bool {
@@ -257,6 +296,8 @@ impl ActionInjector {
     pub fn inject(&mut self, ctx: &Context, raw: &mut RawInput, actions: &[Action]) -> bool {
         let events_before = raw.events.len();
         self.pressed.clear();
+        self.locks.clear();
+        self.groups.clear();
         self.navigation = None;
         self.move_out_of_text = None;
         self.update_modality(&raw.events, actions);
@@ -569,10 +610,18 @@ impl ActionInjector {
         if let Some(step) = self.step.take()
             && let Some(focused) = ctx.memory(|m| m.focused())
             && self.editing != Some(focused)
-            && (!step.arrow_sent || !keeps_arrow(ctx, focused, step.direction))
-            && let Some(target) = find_target(ctx, focused, step.direction)
+            && (!step.arrow_sent || !self.keeps_arrow(ctx, focused, step.direction))
+            && let Some(target) = self.way_back(ctx, focused, step.direction).or_else(|| {
+                navigator::find_target(ctx, focused, step.direction, &self.groups, &self.remembered)
+            })
         {
             ctx.memory_mut(|m| m.request_focus(target));
+            self.last_move = Some((focused, target, step.direction));
+        }
+        if let Some(focused) = ctx.memory(|m| m.focused()) {
+            for group in self.groups.iter().filter(|g| g.members.contains(&focused)) {
+                self.remembered.insert(group.id, focused);
+            }
         }
 
         let text_field = ctx
@@ -584,6 +633,40 @@ impl ActionInjector {
         {
             output.ime = None;
         }
+    }
+
+    /// Where the focus came from, if the last move brought it to `focused`
+    /// and `direction` goes back.
+    fn way_back(&self, ctx: &Context, focused: Id, direction: Direction) -> Option<Id> {
+        let (from, to, moved) = self.last_move?;
+        (to == focused && moved == direction.opposite() && is_reachable(ctx, from)).then_some(from)
+    }
+
+    /// Whether the focused widget `id` used the arrow of `direction` in this
+    /// pass, so the focus must stay:
+    ///
+    /// - A widget that said so with [`Self::set_focus_lock_filter`].
+    /// - A slider keeps the arrows of its axis (it changes its value). It
+    ///   tells egui with a focus filter, which cannot be read: it is
+    ///   recognised as egui draws it, a widget that senses drags but not
+    ///   clicks, longer along its axis.
+    /// - Other widgets, like `DragValue`, consume the key.
+    fn keeps_arrow(&self, ctx: &Context, id: Id, direction: Direction) -> bool {
+        let horizontal = matches!(direction, Direction::Left | Direction::Right);
+        if let Some((_, filter)) = self.locks.iter().rev().find(|(lock, _)| *lock == id) {
+            return if horizontal {
+                filter.horizontal_arrows
+            } else {
+                filter.vertical_arrows
+            };
+        }
+        let slider_axis = ctx.viewport(|v| {
+            v.this_pass.widgets.get(id).and_then(|w| {
+                (w.sense.senses_drag() && !w.sense.senses_click())
+                    .then(|| w.rect.width() >= w.rect.height())
+            })
+        });
+        slider_axis == Some(horizontal) || !arrow_unused(ctx, direction)
     }
 
     fn remember(&mut self, id: Id) {
@@ -617,25 +700,6 @@ impl ActionInjector {
     }
 }
 
-/// Whether the focused widget `id` used the arrow of `direction` in this
-/// pass, so the focus must stay:
-///
-/// - A slider keeps the arrows of its axis (it changes its value). It tells
-///   egui with a focus filter, which cannot be read: it is recognised as
-///   egui draws it, a widget that senses drags but not clicks, longer along
-///   its axis.
-/// - Other widgets, like `DragValue`, consume the key.
-fn keeps_arrow(ctx: &Context, id: Id, direction: Direction) -> bool {
-    let slider_axis = ctx.viewport(|v| {
-        v.this_pass.widgets.get(id).and_then(|w| {
-            (w.sense.senses_drag() && !w.sense.senses_click())
-                .then(|| w.rect.width() >= w.rect.height())
-        })
-    });
-    let horizontal = matches!(direction, Direction::Left | Direction::Right);
-    slider_axis == Some(horizontal) || !arrow_unused(ctx, direction)
-}
-
 /// Whether an unmodified press of the arrow for `direction` is still among
 /// the pass' input: no widget consumed it.
 fn arrow_unused(ctx: &Context, direction: Direction) -> bool {
@@ -649,76 +713,6 @@ fn arrow_unused(ctx: &Context, direction: Direction) -> bool {
             )
         })
     })
-}
-
-/// The widget the focus moves to from `from` in `direction`, among the
-/// widgets of the pass that can take the focus, if any.
-///
-/// The focus stays in its layer when it can. An open popup (combo box,
-/// menu) takes the focus in, and keeps it until it closes.
-fn find_target(ctx: &Context, from: Id, direction: Direction) -> Option<Id> {
-    let widgets: Vec<egui::WidgetRect> = ctx.viewport(|viewport| {
-        viewport
-            .this_pass
-            .widgets
-            .layers()
-            .flat_map(|(_, widgets)| widgets.iter().copied())
-            .collect()
-    });
-    let global = |w: &egui::WidgetRect| {
-        ctx.layer_transform_to_global(w.layer_id)
-            .map_or(w.rect, |transform| transform * w.rect)
-    };
-    let origin = widgets.iter().rev().find(|w| w.id == from)?;
-    let from_rect = global(origin);
-    let mut candidates: Vec<&egui::WidgetRect> = widgets
-        .iter()
-        .filter(|w| {
-            w.id != from
-                && w.sense.is_focusable()
-                && w.enabled
-                && w.visible
-                && ctx.memory(|m| m.allows_interaction(w.layer_id))
-        })
-        .collect();
-
-    let is_popup = |w: &egui::WidgetRect| is_popup_layer(w.layer_id);
-    let entering_popup = !is_popup(origin) && candidates.iter().any(|w| is_popup(w));
-    if is_popup(origin) || entering_popup {
-        candidates.retain(|w| is_popup(w));
-    }
-
-    let pick = |same_layer: bool| {
-        spatial::best_candidate(
-            from_rect,
-            direction,
-            candidates
-                .iter()
-                .filter(|w| !same_layer || w.layer_id == origin.layer_id)
-                .map(|w| (w.id, global(w))),
-        )
-    };
-    pick(true).or_else(|| pick(false)).or_else(|| {
-        // Into a popup that is not in the direction pressed: its first widget.
-        entering_popup
-            .then(|| {
-                candidates
-                    .iter()
-                    .min_by(|a, b| {
-                        let (a, b) = (global(a).min, global(b).min);
-                        (a.y, a.x)
-                            .partial_cmp(&(b.y, b.x))
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                    })
-                    .map(|w| w.id)
-            })
-            .flatten()
-    })
-}
-
-/// Whether `layer` holds popups: combo boxes, menus, colour pickers.
-fn is_popup_layer(layer: egui::LayerId) -> bool {
-    layer.order == egui::Order::Foreground
 }
 
 /// Whether `id` was on screen in the last pass and can take the focus now

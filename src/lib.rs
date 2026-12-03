@@ -12,7 +12,10 @@
 //!   along rows and columns. Left and right stay on the row (skipping
 //!   disabled widgets, stopping at its end); up and down go to the next
 //!   row, preferring the widget in line. egui's own search, which picks the
-//!   closest widget in a 90° cone, often jumps between rows.
+//!   closest widget in a 90° cone, often jumps between rows. Focus groups
+//!   ([`EguiPad::group`]) let areas such as a sidebar move as one block, and
+//!   custom widgets that use arrows say so with
+//!   [`EguiPad::set_focus_lock_filter`].
 //! - **Gamepad input** through [gilrs](https://docs.rs/gilrs): D-pad and left
 //!   stick to move (with auto-repeat), A to activate, B to go back, LB / RB
 //!   for previous / next, right stick to scroll. Optional haptic feedback
@@ -135,6 +138,8 @@ pub use gilrs;
 
 #[cfg(feature = "egui")]
 mod egui_adapter;
+#[cfg(feature = "egui")]
+mod navigator;
 #[cfg(feature = "egui")]
 mod spatial;
 #[cfg(feature = "egui")]

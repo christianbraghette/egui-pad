@@ -6,14 +6,17 @@
 //!
 //! - A candidate must lie in the direction: both its edges further along it
 //!   than the focused widget's.
-//! - Left and right stay on the row (the *beam*: overlapping the focused
-//!   widget vertically). With nothing further on the row, the focus stays.
-//!   Among the row, the closest wins, distance along the direction weighing
-//!   13 times more than the offset across it.
 //! - Up and down go to the next row: the widgets level with the closest one
-//!   in the direction. In it, the widget in line wins, otherwise the one
-//!   closest across. A widget in line two rows away never beats the next
+//!   in the direction. A widget in line two rows away never beats the next
 //!   row, however far to the side the next row's widgets are.
+//! - Left and right go to the next column the same way, among the widgets
+//!   on the row (overlapping the focused one vertically). With nothing
+//!   further on the row, the focus stays.
+//! - In the next row or column, the widget most in line with the focused
+//!   one wins (the first in reading order on a tie: the top card of a
+//!   column, beside a tall one); with none in line, the closest across.
+
+use std::cmp::Ordering;
 
 use egui::Rect;
 
@@ -29,45 +32,65 @@ pub(crate) fn best_candidate<T>(
     let candidates: Vec<(T, Rect)> = candidates
         .into_iter()
         .filter(|(_, rect)| is_in_direction(from, *rect, direction))
+        // Left and right stay on the row.
+        .filter(|(_, rect)| !is_horizontal(direction) || overlap(from, *rect, direction) > 0.0)
         .collect();
-    if !is_horizontal(direction) {
-        return next_row(from, direction, candidates);
-    }
-    let mut best: Option<(T, Rect)> = None;
-    for (item, rect) in candidates {
-        if !in_beam(from, rect, direction) {
-            continue;
-        }
-        let better = match &best {
-            None => true,
-            Some((_, current)) => is_better(from, direction, rect, *current),
-        };
-        if better {
-            best = Some((item, rect));
-        }
-    }
-    best.map(|(item, _)| item)
-}
 
-/// Up or down: the best widget of the next row.
-fn next_row<T>(from: Rect, direction: Direction, candidates: Vec<(T, Rect)>) -> Option<T> {
-    let across = |rect: Rect| minor_distance(from, rect, direction);
+    // The next line in the direction: the next row for up and down, the
+    // next column for left and right. It holds the closest candidate, and
+    // every candidate level with it.
     let nearest = candidates.iter().map(|(_, rect)| *rect).min_by(|a, b| {
-        let key = |r: Rect| (major_distance(from, r, direction), across(r));
-        key(*a)
-            .partial_cmp(&key(*b))
-            .unwrap_or(std::cmp::Ordering::Equal)
+        let key = |r: Rect| {
+            (
+                major_distance(from, r, direction),
+                minor_distance(from, r, direction),
+            )
+        };
+        key(*a).partial_cmp(&key(*b)).unwrap_or(Ordering::Equal)
     })?;
+    let along = |r: Rect| {
+        if is_horizontal(direction) {
+            r.x_range()
+        } else {
+            r.y_range()
+        }
+    };
     candidates
         .into_iter()
-        .filter(|(_, rect)| rect.top() < nearest.bottom() && rect.bottom() > nearest.top())
+        .filter(|(_, rect)| along(*rect).intersects(along(nearest)))
         .min_by(|(_, a), (_, b)| {
-            let key = |r: Rect| (!in_beam(from, r, direction), across(r));
-            key(*a)
-                .partial_cmp(&key(*b))
-                .unwrap_or(std::cmp::Ordering::Equal)
+            line_rank(from, *a, direction)
+                .partial_cmp(&line_rank(from, *b, direction))
+                .unwrap_or(Ordering::Equal)
         })
         .map(|(item, _)| item)
+}
+
+/// How a candidate of the next line ranks, lowest first: the one in line
+/// with `from` (overlapping it most across the direction; on a tie, the
+/// closest, then the first in reading order), else the closest across.
+fn line_rank(from: Rect, to: Rect, direction: Direction) -> (bool, f32, f32, f32) {
+    let overlap = overlap(from, to, direction);
+    if overlap > 0.0 {
+        let start = if is_horizontal(direction) {
+            to.top()
+        } else {
+            to.left()
+        };
+        (false, -overlap, major_distance(from, to, direction), start)
+    } else {
+        (true, minor_distance(from, to, direction), 0.0, 0.0)
+    }
+}
+
+/// How much `to` overlaps `from` across `direction`: 0 if not in line.
+fn overlap(from: Rect, to: Rect, direction: Direction) -> f32 {
+    let (a, b) = if is_horizontal(direction) {
+        (from.y_range(), to.y_range())
+    } else {
+        (from.x_range(), to.x_range())
+    };
+    (a.max.min(b.max) - a.min.max(b.min)).max(0.0)
 }
 
 fn is_horizontal(direction: Direction) -> bool {
@@ -83,15 +106,6 @@ fn is_in_direction(from: Rect, to: Rect, direction: Direction) -> bool {
         Direction::Left => to.right() < from.right() && to.left() < from.left(),
         Direction::Down => to.top() > from.top() && to.bottom() > from.bottom(),
         Direction::Up => to.bottom() < from.bottom() && to.top() < from.top(),
-    }
-}
-
-/// Whether `to` overlaps `from` across `direction`.
-fn in_beam(from: Rect, to: Rect, direction: Direction) -> bool {
-    if is_horizontal(direction) {
-        to.top() < from.bottom() && to.bottom() > from.top()
-    } else {
-        to.left() < from.right() && to.right() > from.left()
     }
 }
 
@@ -114,18 +128,6 @@ fn minor_distance(from: Rect, to: Rect, direction: Direction) -> f32 {
     } else {
         (from.center().x - to.center().x).abs()
     }
-}
-
-fn weighted_distance(from: Rect, to: Rect, direction: Direction) -> f32 {
-    let major = major_distance(from, to, direction);
-    let minor = minor_distance(from, to, direction);
-    13.0 * major * major + minor * minor
-}
-
-/// Left or right: whether candidate `a`, in the beam, is a better target
-/// than `b`.
-fn is_better(from: Rect, direction: Direction, a: Rect, b: Rect) -> bool {
-    weighted_distance(from, a, direction) < weighted_distance(from, b, direction)
 }
 
 #[cfg(test)]
@@ -215,6 +217,23 @@ mod tests {
             ("below", widget(0.0, 110.0, 100.0)),
         ];
         assert_eq!(pick(number_box, Direction::Down, &others), Some("below"));
+    }
+
+    #[test]
+    fn beside_a_tall_card_the_top_one_of_the_column_wins() {
+        // Masonry: a tall card, and beside it two cards it overlaps as much.
+        let tall = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 70.0));
+        let column = [
+            (
+                "bottom",
+                Rect::from_min_size(pos2(110.0, 40.0), vec2(100.0, 30.0)),
+            ),
+            (
+                "top",
+                Rect::from_min_size(pos2(110.0, 0.0), vec2(100.0, 30.0)),
+            ),
+        ];
+        assert_eq!(pick(tall, Direction::Right, &column), Some("top"));
     }
 
     #[test]

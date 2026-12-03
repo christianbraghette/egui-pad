@@ -75,6 +75,7 @@ modo nativo e su entrambi egui è ancora debole.
 | `src/feedback/tracker.rs` | `egui` | Dall'input e dal focus agli eventi: si segue l'effetto, non il tasto |
 | `src/feedback/haptics.rs` | `gilrs` | `Haptics`: quale vibrazione per quale evento |
 | `src/spatial.rs` | `egui` | Navigazione spaziale: quale widget per una direzione (regole da TV) |
+| `src/navigator.rs` | `egui` | Il bersaglio di una freccia sullo schermo: widget del frame, popup, gruppi di focus |
 | `src/egui_adapter.rs` | `egui` | `ActionInjector`: applica le `Action` a egui, politica del focus, ripristino, modali |
 | `src/pad.rs` | `egui` (gamepad con `gilrs`) | `EguiPad`: il plugin, integrazione in una riga |
 
@@ -301,6 +302,26 @@ Limiti noti:
 - [x] **Fine riga**: LF ovunque, fissato da `.gitattributes`,
       `rustfmt.toml` ed `.editorconfig`.
 - [ ] Prova manuale della nuova navigazione e dei suoni
+- [x] **Widget custom e layout**: `EguiPad::set_focus_lock_filter` per i
+      widget custom che usano le frecce (imposta il filtro di egui e lo dice
+      a egui-pad, che quello di egui non lo può leggere). Schermata Custom
+      nella demo: manopola e stelle disegnate a mano, tessere a capo,
+      sidebar con contenuto, colonne masonry, layout da destra a sinistra e
+      centrato, con test. Ne sono uscite due regole: nella riga o colonna
+      successiva vince il widget più in linea (sovrapposizione maggiore,
+      poi il più vicino, poi l'ordine di lettura) invece del centro più
+      vicino; e la direzione opposta subito dopo uno spostamento torna da
+      dove si è venuti.
+- [x] **Gruppi di focus** (`EguiPad::group(ui, id, |ui| …)`, logica in
+      `src/navigator.rs`): le frecce si muovono prima dentro il gruppo; se
+      lì non c'è niente ne escono, e il gruppo si muove come un blocco (la
+      sua area è il punto di partenza, ogni altro gruppo è un solo
+      bersaglio). Entrando in un gruppo il focus torna sul widget che lo
+      aveva l'ultima volta, altrimenti sul più vicino. Non cambiano il
+      layout (registrano i widget aggiunti nella closure) e si possono
+      annidare. Risolvono la sidebar: da un messaggio più in basso di tutte
+      le cartelle Sinistra arriva alla sidebar, e dall'ultima cartella Giù
+      va alla sezione dopo invece che al messaggio accanto.
 - [ ] Adattatori per altri framework sopra lo stesso core: rimandati finché
       non serve un framework preciso. Il core (`Action`, ripetizione, stick)
       e `GamepadInput` sono già indipendenti da egui.
