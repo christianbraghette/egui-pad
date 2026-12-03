@@ -1,0 +1,34 @@
+[package]
+name = "egui-pad"
+version = "0.1.0"
+edition = "2024"
+# let-chains
+rust-version = "1.88"
+description = "Make any egui UI usable with keyboard and gamepad as well as mouse and touch: spatial focus, gamepad input, TV-style text fields."
+readme = "README.md"
+keywords = ["egui", "gamepad", "focus", "navigation", "gui"]
+categories = ["gui", "game-development"]
+
+[dependencies]
+egui = { version = "0.38", optional = true }
+gilrs = { version = "0.11", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+
+[features]
+default = ["egui", "gilrs"]
+# The text-field styling uses egui's widget theme API, which egui only
+# makes public with its `experimental` feature.
+egui = ["dep:egui", "egui/experimental"]
+gilrs = ["dep:gilrs"]
+serde = ["dep:serde", "egui?/serde", "gilrs?/serde-serialize"]
+
+[dev-dependencies]
+eframe = "0.38"
+serde_json = "1.0.154"
+
+[[example]]
+name = "demo"
+required-features = ["egui", "gilrs"]
+
+[package.metadata.docs.rs]
+all-features = true

@@ -1,0 +1,215 @@
+# egui-pad
+
+Make any [egui](https://github.com/emilk/egui) UI usable with mouse, touch,
+keyboard **and gamepad**, without device-specific code in your UI.
+
+You write the UI once, as usual. egui-pad turns keyboard and gamepad input
+into device-independent actions (navigate, activate, back…) and hands them to
+egui, which already knows how to move the focus between widgets and click the
+focused one. On top of that, egui-pad adds what egui is missing for a
+couch-friendly, TV-style UI.
+
+## What it adds to egui
+
+- **Gamepad support** through [gilrs](https://gitlab.com/gilrs-project/gilrs):
+  D-pad and left stick to move (with auto-repeat while held), A to activate,
+  B to go back, LB / RB for previous / next, right stick to scroll.
+  Buttons can be remapped at runtime.
+- **Focus that is never lost**
+  - Optionally focused from the very first frame, for keyboard- and
+    gamepad-first UIs.
+  - The first arrow press focuses a widget instead of being ignored.
+  - After a dialog closes or a screen changes, the focus returns to where it
+    was.
+  - Modal dialogs pull the focus in and keep it there.
+- **Text fields that work like on a TV**: focusing a field does not start
+  editing it, so the arrows keep moving the focus. Activate starts editing,
+  Back stops it. A field looks like a button until it is being edited, with
+  colours taken from your egui theme.
+- **Scrolling that follows the focus** inside scroll areas.
+- **Mouse and touch keep working exactly as in egui.** egui-pad tracks which
+  kind of device is in use and only steps in for keyboard and gamepad.
+
+## Quick start
+
+```toml
+[dependencies]
+egui-pad = { path = "…" } # not published yet
+```
+
+Install the plugin once, for example in your eframe app creator:
+
+```rust
+use egui_pad::{EguiPad, PadConfig};
+
+eframe::run_native(
+    "My app",
+    eframe::NativeOptions::default(),
+    Box::new(|cc| {
+        EguiPad::install(&cc.egui_ctx, PadConfig::default());
+        Ok(Box::new(MyApp::default()))
+    }),
+)
+```
+
+That's it: your existing UI now works with a gamepad. The plugin hooks into
+egui itself, so it works with any integration (eframe, egui-winit, egui-sdl2,
+macroquad…), not only eframe.
+
+The only gamepad-related question your UI code may want to ask is whether
+the user pressed Back:
+
+```rust
+if EguiPad::back_pressed(ui.ctx()) {
+    self.screen = Screen::Main;
+}
+```
+
+For a UI meant mainly for keyboard or gamepad, start with a widget already
+focused:
+
+```rust
+EguiPad::install(&cc.egui_ctx, PadConfig::directional_first());
+```
+
+## Controls
+
+| Action   | Gamepad (default)      | Keyboard          |
+|----------|------------------------|-------------------|
+| Move     | D-pad, left stick      | Arrow keys        |
+| Next     | RB                     | Tab               |
+| Previous | LB                     | Shift+Tab         |
+| Activate | A                      | Enter, Space      |
+| Back     | B                      | Escape stops editing a text field |
+| Scroll   | Right stick            | (none)            |
+
+Gamepad buttons are named by position, so "A" is the bottom face button
+(Cross on a PlayStation pad).
+
+## Text fields
+
+With keyboard or gamepad, a text field (or the number box of a slider or
+`DragValue`) goes through two states:
+
+1. **Focused**: highlighted, with no cursor or selection. It does not ask the
+   system for text input, so no on-screen keyboard pops up, and the arrows
+   move the focus on.
+2. **Editing**: entered with A, Enter, or by typing a character. The cursor
+   appears and the arrows move it. B, Escape or A again leave editing and keep
+   the focus on the field.
+
+Until it is being edited, a field uses your theme's button background
+(`widgets.inactive.weak_bg_fill`, `hovered` under the mouse). While edited it
+uses the theme's text-field background (`text_edit_bg_color()`). A click or a
+tap edits at once, as in plain egui.
+
+`EguiPad::is_editing_text(ctx)` tells you when to show an on-screen keyboard
+of your own. Whether the operating system shows one is up to the system; on
+desktop it usually does not.
+
+## Configuration
+
+Everything lives in `PadConfig`:
+
+```rust
+let mut config = PadConfig::directional_first();
+config.gamepad.left_stick_navigates = false;
+config.gamepad.repeat.interval = 0.1; // seconds between repeated steps
+config.injector.scroll_to_focus = true;
+config.style_text_fields = true;
+EguiPad::install(&ctx, config);
+```
+
+Change it at runtime with `EguiPad::set_config(ctx, config)`. With the
+`serde` feature, every configuration type can be saved and loaded; missing
+fields take their default value.
+
+### Remapping buttons
+
+```rust
+// When the user picks "rebind Activate":
+EguiPad::start_button_capture(ctx);
+
+// Later, every frame until a button is pressed:
+if let Some(button) = EguiPad::take_captured_button(ctx) {
+    let mut config = EguiPad::config(ctx).unwrap();
+    config.gamepad.buttons.bind(egui_pad::Action::Activate, button);
+    EguiPad::set_config(ctx, config);
+}
+```
+
+While capturing, gamepad input does nothing else.
+
+## Cargo features
+
+| Feature | Default | What it enables |
+|---|---|---|
+| `egui`  | yes | The `EguiPad` plugin and `ActionInjector`. Enables egui's `experimental` feature (see below). |
+| `gilrs` | yes | Gamepad input. Without it, `EguiPad` improves keyboard navigation only. |
+| `serde` | no  | Serialisation of every configuration type. |
+
+With no features, only the device-independent core is built (`Action`,
+auto-repeat, stick handling), ready to drive other UI libraries.
+
+### Why egui's `experimental` feature
+
+To make text fields look like buttons until they are edited, egui-pad
+restyles every `TextEdit` through egui's per-widget theme API
+(`Context::add_widget_theme`). That is the only way to restyle all fields
+without changing app code. egui only exposes this API with its
+`experimental` feature, which signals that it may change in a future egui
+release.
+
+What this means for you:
+
+- Turning the feature on only makes more of egui's API public. It does not
+  change how egui behaves.
+- egui-pad targets a single egui version (currently 0.38) and adapts to such
+  changes when it moves to a new one.
+- If your app registers its own `TextEdit` theme, set
+  `PadConfig::style_text_fields` to `false` so the two do not overwrite each
+  other.
+
+## Using the parts on their own
+
+`EguiPad` is a thin plugin over two independent pieces:
+
+- `GamepadInput` reads gamepads and produces `Action`s.
+- `ActionInjector` applies `Action`s to egui, in three calls per frame:
+  - `inject` on the `RawInput`, before the frame;
+  - `begin_pass` at the start of the frame;
+  - `end_pass` on the frame's output.
+
+You can feed `ActionInjector` actions from any source, for example your own
+key bindings or a network remote.
+
+## Limitations
+
+- Focus restoration recognises widgets by their `egui::Id`. Automatic ids
+  depend on a widget's position in the UI, so two different screens can end
+  up sharing ids. Wrap each screen in `ui.push_id("screen name", …)` for
+  exact restoration.
+- Android and iOS are out of scope. Android already handles focus natively,
+  and egui is still weak on both.
+- Tested automatically with egui running headless. Real-controller testing on
+  each platform is still to be done.
+
+## Demo
+
+```sh
+cargo run --example demo                    # focus from the start
+cargo run --example demo -- --pointer-first # focus on first arrow press
+```
+
+The demo has buttons, a text field, a slider, checkboxes, a scrolling list,
+a modal dialog and a button-remapping screen. None of its UI code is
+gamepad-specific.
+
+## Development
+
+```sh
+cargo test --all-features
+cargo clippy --all-targets --all-features
+```
+
+The design notes and roadmap (in Italian) are in [docs/PLAN.md](docs/PLAN.md).

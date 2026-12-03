@@ -1,0 +1,241 @@
+//! A small settings app that works with mouse, touch, keyboard and gamepad.
+//! None of the UI code below knows which device is in use.
+//!
+//! Run with: `cargo run --example demo`
+//! Pointer-first variant (no focus until the first arrow press):
+//! `cargo run --example demo -- --pointer-first`
+//!
+//! Gamepad: D-pad or left stick to move, A to press, B to go back,
+//! LB / RB for previous / next, right stick to scroll.
+//! Keyboard: arrows, Tab, Enter.
+//!
+//! Text fields work like on a TV: focusing one does not edit it. A / Enter
+//! (or typing) starts editing, B / Escape stops it.
+
+use eframe::egui;
+use egui_pad::{Action, EguiPad, InputModality, PadConfig, gilrs::Button};
+
+fn main() -> eframe::Result {
+    let config = if std::env::args().any(|a| a == "--pointer-first") {
+        PadConfig::default()
+    } else {
+        PadConfig::directional_first()
+    };
+    eframe::run_native(
+        "egui-pad demo",
+        eframe::NativeOptions::default(),
+        Box::new(|cc| {
+            EguiPad::install(&cc.egui_ctx, config);
+            Ok(Box::new(Demo::default()))
+        }),
+    )
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Screen {
+    #[default]
+    Main,
+    Library,
+    Controls,
+}
+
+struct Demo {
+    screen: Screen,
+    volume: f32,
+    subtitles: bool,
+    quality: usize,
+    last_pressed: Option<String>,
+    player_name: String,
+    confirm_reset: bool,
+    /// The action waiting for a gamepad button on the Controls screen.
+    binding: Option<Action>,
+}
+
+impl Default for Demo {
+    fn default() -> Self {
+        Self {
+            screen: Screen::default(),
+            volume: 70.0,
+            subtitles: true,
+            quality: 1,
+            last_pressed: None,
+            player_name: "Player 1".to_owned(),
+            confirm_reset: false,
+            binding: None,
+        }
+    }
+}
+
+impl eframe::App for Demo {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if EguiPad::back_pressed(&ctx) {
+            if self.confirm_reset {
+                self.confirm_reset = false;
+            } else {
+                self.screen = Screen::Main;
+            }
+        }
+
+        egui::Panel::bottom("status").show(ui, |ui| {
+            let device = match EguiPad::modality(&ctx) {
+                InputModality::Pointer => "mouse / touch",
+                InputModality::Directional => "keyboard / gamepad",
+            };
+            let pad = if EguiPad::gamepad_connected(&ctx) {
+                "gamepad connected"
+            } else {
+                "no gamepad"
+            };
+            let editing = if EguiPad::is_editing_text(&ctx) {
+                " · editing text"
+            } else {
+                ""
+            };
+            ui.label(format!("Input: {device} · {pad}{editing}"));
+        });
+
+        egui::CentralPanel::default().show(ui, |ui| match self.screen {
+            Screen::Main => self.main_screen(ui),
+            Screen::Library => self.library_screen(ui),
+            Screen::Controls => self.controls_screen(ui),
+        });
+
+        if self.confirm_reset {
+            self.reset_dialog(&ctx);
+        }
+    }
+}
+
+impl Demo {
+    fn main_screen(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Settings");
+        ui.add_space(8.0);
+
+        ui.horizontal(|ui| {
+            for name in ["Audio", "Video", "Network"] {
+                if ui.button(name).clicked() {
+                    self.last_pressed = Some(name.to_owned());
+                }
+            }
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Player name");
+            ui.text_edit_singleline(&mut self.player_name);
+        });
+        ui.add(egui::Slider::new(&mut self.volume, 0.0..=100.0).text("Volume"));
+        ui.checkbox(&mut self.subtitles, "Subtitles");
+
+        ui.horizontal(|ui| {
+            for (i, label) in ["Low", "Medium", "High"].into_iter().enumerate() {
+                ui.radio_value(&mut self.quality, i, label);
+            }
+        });
+
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button("Open library →").clicked() {
+                self.screen = Screen::Library;
+            }
+            if ui.button("Controls →").clicked() {
+                self.screen = Screen::Controls;
+            }
+            if ui.button("Reset…").clicked() {
+                self.confirm_reset = true;
+            }
+        });
+
+        if let Some(name) = &self.last_pressed {
+            ui.label(format!("Last pressed: {name}"));
+        }
+    }
+
+    fn reset_dialog(&mut self, ctx: &egui::Context) {
+        egui::Modal::new(egui::Id::unique("reset")).show(ctx, |ui| {
+            ui.heading("Reset all settings?");
+            ui.label("The focus stays inside this dialog until it closes.");
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    self.confirm_reset = false;
+                }
+                if ui.button("Reset").clicked() {
+                    let screen = self.screen;
+                    *self = Self::default();
+                    self.screen = screen;
+                }
+            });
+        });
+    }
+
+    fn library_screen(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if ui.button("← Back").clicked() {
+                self.screen = Screen::Main;
+            }
+            ui.heading("Library");
+        });
+        ui.label("The list follows the focus; the right stick scrolls it. B returns.");
+
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for i in 1..=50 {
+                if ui.button(format!("Item {i}")).clicked() {
+                    self.last_pressed = Some(format!("Item {i}"));
+                    self.screen = Screen::Main;
+                }
+            }
+        });
+    }
+
+    fn controls_screen(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            if ui.button("← Back").clicked() {
+                self.screen = Screen::Main;
+            }
+            ui.heading("Controls");
+        });
+
+        if let Some(action) = self.binding
+            && let Some(button) = EguiPad::take_captured_button(&ctx)
+        {
+            if let Some(mut config) = EguiPad::config(&ctx) {
+                config.gamepad.buttons.bind(action, button);
+                EguiPad::set_config(&ctx, config);
+            }
+            self.binding = None;
+        }
+
+        let Some(config) = EguiPad::config(&ctx) else {
+            return;
+        };
+        let buttons = &config.gamepad.buttons;
+        let rows: [(&str, Action, &[Button]); 4] = [
+            ("Activate", Action::Activate, &buttons.activate),
+            ("Back", Action::Back, &buttons.back),
+            ("Next", Action::Next, &buttons.next),
+            ("Previous", Action::Previous, &buttons.previous),
+        ];
+
+        egui::Grid::new("bindings").striped(true).show(ui, |ui| {
+            for (name, action, bound) in rows {
+                ui.label(name);
+                let text = if self.binding == Some(action) {
+                    "Press a gamepad button…".to_owned()
+                } else {
+                    format!("{bound:?}")
+                };
+                if ui.button(text).clicked() && self.binding.is_none() {
+                    self.binding = Some(action);
+                    EguiPad::start_button_capture(&ctx);
+                }
+                ui.end_row();
+            }
+        });
+
+        if self.binding.is_some() && ui.button("Cancel").clicked() {
+            self.binding = None;
+            EguiPad::cancel_button_capture(&ctx);
+        }
+    }
+}

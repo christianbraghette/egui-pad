@@ -1,0 +1,393 @@
+#[cfg(feature = "gilrs")]
+use std::{sync::Mutex, time::Duration};
+
+use egui::{Context, FullOutput, RawInput, Ui, plugin::Plugin};
+
+use egui::widget_style::TextEditStyle;
+
+use crate::{
+    Action, ActionInjector, FocusPolicy, InjectorConfig, InputModality,
+    text_field_style::TvTextFields,
+};
+#[cfg(feature = "gilrs")]
+use crate::{GamepadConfig, GamepadInput, gilrs::Button};
+
+/// Configuration for [`EguiPad`].
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
+pub struct PadConfig {
+    pub injector: InjectorConfig,
+    /// Text fields look like buttons (the theme's button background) until
+    /// they are being edited, when they get the theme's text-field
+    /// background. Makes "focused" and "editing" easy to tell apart.
+    /// Turn off if the app registers its own `TextEdit` widget theme.
+    pub style_text_fields: bool,
+    #[cfg(feature = "gilrs")]
+    pub gamepad: GamepadConfig,
+    /// How often to poll while a gamepad is connected. Gamepad input does not
+    /// wake the egui event loop by itself, so egui-pad requests repaints.
+    #[cfg(feature = "gilrs")]
+    pub active_poll_interval: Duration,
+    /// How often to check for a newly connected gamepad while none is.
+    /// `None` disables the check: a gamepad is then noticed at the next repaint.
+    #[cfg(feature = "gilrs")]
+    pub idle_poll_interval: Option<Duration>,
+}
+
+// Not derivable when the gilrs fields (with non-default values) are compiled in.
+#[cfg_attr(not(feature = "gilrs"), allow(clippy::derivable_impls))]
+impl Default for PadConfig {
+    fn default() -> Self {
+        Self {
+            injector: InjectorConfig::default(),
+            style_text_fields: true,
+            #[cfg(feature = "gilrs")]
+            gamepad: GamepadConfig::default(),
+            #[cfg(feature = "gilrs")]
+            active_poll_interval: Duration::from_millis(16),
+            #[cfg(feature = "gilrs")]
+            idle_poll_interval: Some(Duration::from_secs(1)),
+        }
+    }
+}
+
+impl PadConfig {
+    /// For keyboard- and gamepad-first UIs: a widget is focused from the
+    /// first frame, and the focus comes back whenever it is lost.
+    /// See [`FocusPolicy::Always`].
+    pub fn directional_first() -> Self {
+        let mut config = Self::default();
+        config.injector.focus_policy = FocusPolicy::Always;
+        config
+    }
+}
+
+/// An egui [`Plugin`] that makes any egui UI usable with keyboard and
+/// gamepad as well as mouse and touch. Works with every egui integration.
+///
+/// ```no_run
+/// # let ctx = egui::Context::default();
+/// egui_pad::EguiPad::install(&ctx, egui_pad::PadConfig::default());
+///
+/// // Later, inside the UI code:
+/// if egui_pad::EguiPad::back_pressed(&ctx) {
+///     // close the current screen
+/// }
+/// ```
+///
+/// Without the `gilrs` feature it works with the keyboard only.
+pub struct EguiPad {
+    config: PadConfig,
+    injector: ActionInjector,
+    /// gilrs is `Send` but not `Sync`, while egui plugins must be both.
+    /// Every access goes through `&mut self`, so `get_mut` never locks.
+    #[cfg(feature = "gilrs")]
+    gamepad: Mutex<GamepadInput>,
+    /// Actions pushed by the application, applied at the next pass.
+    pending: Vec<Action>,
+    actions: Vec<Action>,
+    needs_followup_pass: bool,
+}
+
+impl EguiPad {
+    pub fn new(config: PadConfig) -> Self {
+        Self {
+            injector: ActionInjector::new(config.injector),
+            #[cfg(feature = "gilrs")]
+            gamepad: Mutex::new(GamepadInput::new(config.gamepad.clone())),
+            config,
+            pending: Vec::new(),
+            actions: Vec::new(),
+            needs_followup_pass: false,
+        }
+    }
+
+    /// Registers egui-pad on `ctx`. Call once, e.g. in the eframe app creator.
+    pub fn install(ctx: &Context, config: PadConfig) {
+        ctx.add_plugin(Self::new(config));
+        ctx.add_widget_theme::<TextEditStyle>(TvTextFields);
+    }
+
+    /// Whether text-field styling is on, and whether a field is being edited.
+    pub(crate) fn text_field_state(ctx: &Context) -> (bool, bool) {
+        Self::with(ctx, |pad| {
+            (pad.config.style_text_fields, pad.injector.is_editing_text())
+        })
+    }
+
+    fn with<R: Default>(ctx: &Context, f: impl FnOnce(&mut Self) -> R) -> R {
+        ctx.with_plugin(f).unwrap_or_default()
+    }
+
+    /// Whether [`Action::Back`] was triggered in the current pass.
+    /// `false` if egui-pad is not installed.
+    pub fn back_pressed(ctx: &Context) -> bool {
+        Self::with(ctx, |pad| pad.injector.back_pressed())
+    }
+
+    /// The kind of device used most recently. Useful to show button hints
+    /// only to keyboard and gamepad users.
+    pub fn modality(ctx: &Context) -> InputModality {
+        Self::with(ctx, |pad| pad.injector.modality())
+    }
+
+    /// Whether a text field is being edited (after A, Enter, a click or
+    /// typing): the moment to show the application's own on-screen keyboard,
+    /// if it has one. A focused field that is not being edited only holds the
+    /// focus.
+    pub fn is_editing_text(ctx: &Context) -> bool {
+        Self::with(ctx, |pad| pad.injector.is_editing_text())
+    }
+
+    /// Queues an action for the next pass, e.g. from a custom key binding.
+    pub fn push_action(ctx: &Context, action: Action) {
+        Self::with(ctx, |pad| pad.pending.push(action));
+        ctx.request_repaint();
+    }
+
+    /// The current configuration. `None` if egui-pad is not installed.
+    pub fn config(ctx: &Context) -> Option<PadConfig> {
+        ctx.with_plugin(|pad: &mut Self| pad.config.clone())
+    }
+
+    /// Replaces the configuration at runtime, e.g. after the user remapped a
+    /// button. The gamepad connection and focus history are kept.
+    pub fn set_config(ctx: &Context, config: PadConfig) {
+        Self::with(ctx, |pad| {
+            pad.injector.set_config(config.injector);
+            #[cfg(feature = "gilrs")]
+            pad.gamepad().set_config(config.gamepad.clone());
+            pad.config = config;
+        });
+    }
+
+    #[cfg(feature = "gilrs")]
+    fn gamepad(&mut self) -> &mut GamepadInput {
+        self.gamepad.get_mut().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+#[cfg(feature = "gilrs")]
+impl EguiPad {
+    /// Whether at least one gamepad is connected.
+    pub fn gamepad_connected(ctx: &Context) -> bool {
+        Self::with(ctx, |pad| pad.gamepad().any_connected())
+    }
+
+    /// Starts waiting for a gamepad button, for a "press a button to bind"
+    /// screen. Gamepad input does nothing else until one is pressed; read it
+    /// with [`EguiPad::take_captured_button`].
+    pub fn start_button_capture(ctx: &Context) {
+        Self::with(ctx, |pad| pad.gamepad().start_capture());
+    }
+
+    /// Stops waiting for a button without capturing one.
+    pub fn cancel_button_capture(ctx: &Context) {
+        Self::with(ctx, |pad| pad.gamepad().cancel_capture());
+    }
+
+    /// Whether a button capture is still waiting for a press.
+    pub fn is_capturing_button(ctx: &Context) -> bool {
+        Self::with(ctx, |pad| pad.gamepad().is_capturing())
+    }
+
+    /// The captured button, once. Ends the capture.
+    pub fn take_captured_button(ctx: &Context) -> Option<Button> {
+        Self::with(ctx, |pad| pad.gamepad().take_captured())
+    }
+}
+
+impl Plugin for EguiPad {
+    fn debug_name(&self) -> &'static str {
+        "egui-pad"
+    }
+
+    fn input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
+        self.actions.clear();
+        self.actions.append(&mut self.pending);
+        #[cfg(feature = "gilrs")]
+        {
+            let now = input.time.unwrap_or_else(|| ctx.input(|i| i.time));
+            let gamepad = self.gamepad.get_mut().unwrap_or_else(|e| e.into_inner());
+            gamepad.poll(now, &mut self.actions);
+        }
+        self.needs_followup_pass = self.injector.inject(ctx, input, &self.actions);
+    }
+
+    fn on_begin_pass(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let focus_given = self.injector.begin_pass(&ctx);
+
+        // Repaint requests must be made inside a pass: egui resets them when
+        // a pass begins.
+        if self.needs_followup_pass || focus_given {
+            ctx.request_repaint();
+        }
+        #[cfg(feature = "gilrs")]
+        {
+            let (active, idle) = (
+                self.config.active_poll_interval,
+                self.config.idle_poll_interval,
+            );
+            let gamepad = self.gamepad();
+            if gamepad.any_connected() {
+                ctx.request_repaint_after(active);
+            } else if let Some(interval) = idle
+                && gamepad.is_available()
+            {
+                ctx.request_repaint_after(interval);
+            }
+        }
+    }
+
+    fn output_hook(&mut self, ctx: &Context, output: &mut FullOutput) {
+        self.injector.end_pass(ctx, &mut output.platform_output);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Id, Pos2, Rect, vec2};
+
+    /// Runs one pass and returns what it painted.
+    fn run(ctx: &Context, ui_fn: impl FnMut(&mut Ui)) -> Vec<egui::epaint::ClippedShape> {
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))),
+            focused: true,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(raw, ui_fn);
+        let shapes = std::mem::take(&mut output.shapes);
+        output.drop_without_applying_deltas();
+        shapes
+    }
+
+    /// The background painted for the frame at `rect`.
+    fn fill_at(shapes: &[egui::epaint::ClippedShape], rect: Rect) -> Option<egui::Color32> {
+        fn find(shape: &egui::Shape, rect: Rect) -> Option<egui::Color32> {
+            match shape {
+                egui::Shape::Rect(r) if (r.rect.min - rect.min).length() < 2.0
+                    && (r.rect.max - rect.max).length() < 2.0 =>
+                {
+                    Some(r.fill)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, rect)),
+                _ => None,
+            }
+        }
+        shapes.iter().find_map(|c| find(&c.shape, rect))
+    }
+
+    /// Runs `action` (if any), then a few idle passes, and returns the
+    /// background of the text field.
+    fn field_fill(ctx: &Context, text: &mut String, action: Option<Action>) -> egui::Color32 {
+        if let Some(action) = action {
+            EguiPad::push_action(ctx, action);
+        }
+        let mut field = Rect::NOTHING;
+        let mut shapes = Vec::new();
+        for _ in 0..4 {
+            shapes = run(ctx, |ui| {
+                let _ = ui.button("Button");
+                field = ui.text_edit_singleline(text).rect;
+            });
+        }
+        fill_at(&shapes, field).expect("the field paints a frame")
+    }
+
+    #[test]
+    fn text_fields_look_like_buttons_until_edited() {
+        let ctx = Context::default();
+        EguiPad::install(&ctx, PadConfig::default());
+        let visuals = ctx.global_style().visuals.clone();
+        let button_bg = visuals.widgets.inactive.weak_bg_fill;
+        let field_bg = visuals.text_edit_bg_color();
+        assert_ne!(button_bg, field_bg, "the theme tells them apart");
+
+        let mut text = String::from("hello");
+        let down = Some(Action::Navigate(crate::Direction::Down));
+        assert_eq!(field_fill(&ctx, &mut text, None), button_bg, "idle");
+        field_fill(&ctx, &mut text, down);
+        assert_eq!(field_fill(&ctx, &mut text, down), button_bg, "focused, not editing");
+        assert!(ctx.text_edit_focused());
+        assert_eq!(
+            field_fill(&ctx, &mut text, Some(Action::Activate)),
+            field_bg,
+            "editing"
+        );
+        assert_eq!(
+            field_fill(&ctx, &mut text, Some(Action::Back)),
+            button_bg,
+            "editing closed"
+        );
+    }
+
+    #[test]
+    fn text_field_styling_can_be_turned_off() {
+        let ctx = Context::default();
+        let config = PadConfig {
+            style_text_fields: false,
+            ..PadConfig::default()
+        };
+        EguiPad::install(&ctx, config);
+        let field_bg = ctx.global_style().visuals.text_edit_bg_color();
+        assert_eq!(field_fill(&ctx, &mut String::new(), None), field_bg);
+    }
+
+    #[test]
+    fn directional_first_plugin_focuses_from_the_first_frame() {
+        let ctx = Context::default();
+        EguiPad::install(&ctx, PadConfig::directional_first());
+        let mut first = Id::NULL;
+        run(&ctx, |ui| {
+            first = ui.button("First").id;
+            let _ = ui.button("Second");
+        });
+        assert_eq!(ctx.memory(|m| m.focused()), Some(first));
+        assert_eq!(EguiPad::modality(&ctx), InputModality::Directional);
+    }
+
+    #[test]
+    fn pushed_back_action_is_seen_by_the_ui() {
+        let ctx = Context::default();
+        EguiPad::install(&ctx, PadConfig::default());
+        EguiPad::push_action(&ctx, Action::Back);
+        let mut seen = false;
+        run(&ctx, |ui| seen = EguiPad::back_pressed(ui.ctx()));
+        assert!(seen);
+        run(&ctx, |ui| seen = EguiPad::back_pressed(ui.ctx()));
+        assert!(!seen, "back lasts one pass");
+    }
+
+    #[test]
+    fn set_config_applies_at_runtime() {
+        let ctx = Context::default();
+        EguiPad::install(&ctx, PadConfig::default());
+        let mut config = EguiPad::config(&ctx).unwrap();
+        config.injector.scroll_to_focus = false;
+        EguiPad::set_config(&ctx, config.clone());
+        assert_eq!(EguiPad::config(&ctx), Some(config));
+    }
+
+    #[test]
+    fn helpers_are_harmless_without_the_plugin() {
+        let ctx = Context::default();
+        assert!(!EguiPad::back_pressed(&ctx));
+        assert_eq!(EguiPad::config(&ctx), None);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn config_round_trips_and_fills_missing_fields() {
+        let config = PadConfig::directional_first();
+        let json = serde_json::to_string(&config).unwrap();
+        let back: PadConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, config);
+
+        let partial: PadConfig =
+            serde_json::from_str(r#"{ "injector": { "focus_policy": "Always" } }"#).unwrap();
+        assert_eq!(partial, PadConfig::directional_first());
+    }
+}
