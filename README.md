@@ -27,6 +27,8 @@ couch-friendly, TV-style UI.
   editing it, so the arrows keep moving the focus. Activate starts editing,
   Back stops it.
 - **Scrolling that follows the focus** inside scroll areas.
+- **Feedback events** for sounds: the focus moved, a widget was activated,
+  Back… reported from what actually happened, for keyboard and gamepad.
 - **Mouse and touch keep working exactly as in egui.** egui-pad tracks which
   kind of device is in use and only steps in for keyboard and gamepad.
 
@@ -142,7 +144,7 @@ While capturing, gamepad input does nothing else.
 Turn it on and the gamepad vibrates when its input has an effect:
 
 ```rust
-config.gamepad.haptics.enabled = true;
+config.feedback.haptics.enabled = true;
 ```
 
 It follows what happens, not which button was pressed:
@@ -176,6 +178,40 @@ The gamepad used most recently vibrates. Durations are rounded up to whole
 steps. The weak motor gives the crispest feedback; the strong motor and
 long durations feel like a buzz. Where vibration is not supported (some
 gamepads, the web), nothing happens and `rumble` returns `false`.
+
+### Feedback events (sounds)
+
+egui has no sounds. egui-pad tells the app what keyboard and gamepad input
+did, so that it can play sounds (or give any other feedback) with the audio
+library of its choice:
+
+```rust
+for event in EguiPad::feedback(ui.ctx()) {
+    match event.feedback {
+        Feedback::Moved | Feedback::Repeated => sounds.play("tick"),
+        Feedback::Activated => sounds.play("select"),
+        Feedback::Back => sounds.play("back"),
+    }
+}
+```
+
+| Event | When |
+|---|---|
+| `Moved` | The focus moved: arrows, Tab, D-pad, left stick, LB / RB |
+| `Repeated` | The focus moved again while a direction is held down |
+| `Activated` | A focused widget was activated: Enter, Space, A |
+| `Back` | B, or Escape |
+
+Like haptic feedback, events follow what happened: a direction pressed at
+the edge of the UI reports nothing, and so does Enter or Space while typing
+in a text field. A move is reported one pass after the key press, once egui
+has applied it. Each event says whether it came from the gamepad or the
+keyboard; mouse and touch report nothing.
+
+`PadConfig::feedback` holds all feedback settings: which events are
+reported (everything is on by default, and each source, `gamepad` or
+`keyboard`, and each event can be turned off) and the gamepad vibration,
+`feedback.haptics`, which follows the same events.
 
 ## Cargo features
 

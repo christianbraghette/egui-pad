@@ -21,6 +21,9 @@
 //!   it, so the arrows keep moving the focus. Activate (or typing) starts
 //!   editing; Back stops it.
 //! - **Scrolling that follows the focus** inside [`egui::ScrollArea`]s.
+//! - **Feedback events** ([`EguiPad::feedback`]): what keyboard and gamepad
+//!   input did (the focus moved, a widget was activated, Back), for the
+//!   app to play sounds. egui itself has none.
 //!
 //! ## Quick start
 //!
@@ -104,10 +107,15 @@ pub use action::{Action, Direction};
 pub use repeat::{DirectionalRepeat, RepeatConfig};
 pub use stick::{StickConfig, stick_direction};
 
+mod feedback;
+pub use feedback::{Feedback, FeedbackConfig, FeedbackEvent, FeedbackSource};
+#[cfg(feature = "gilrs")]
+pub use feedback::Haptics;
+
 #[cfg(feature = "gilrs")]
 mod gamepad;
 #[cfg(feature = "gilrs")]
-pub use gamepad::{ButtonMap, GamepadConfig, GamepadInput, Haptics, Rumble};
+pub use gamepad::{ButtonMap, GamepadConfig, GamepadInput, Rumble};
 #[cfg(feature = "gilrs")]
 pub use gilrs;
 
@@ -115,6 +123,7 @@ pub use gilrs;
 mod egui_adapter;
 #[cfg(feature = "egui")]
 pub use egui_adapter::{ActionInjector, FocusPolicy, InjectorConfig, InputModality};
+
 
 #[cfg(feature = "egui")]
 mod pad;

@@ -16,7 +16,9 @@
 //! the pointer-first variant.
 
 use eframe::egui;
-use egui_pad::{Action, EguiPad, InputModality, PadConfig, Rumble, gilrs::Button};
+use egui_pad::{
+    Action, EguiPad, FeedbackEvent, InputModality, PadConfig, Rumble, gilrs::Button,
+};
 
 fn config(pointer_first: bool) -> PadConfig {
     let mut config = if pointer_first {
@@ -25,7 +27,7 @@ fn config(pointer_first: bool) -> PadConfig {
         PadConfig::directional_first()
     };
     // The gamepad vibrates when the focus moves and on Activate / Back.
-    config.gamepad.haptics.enabled = true;
+    config.feedback.haptics.enabled = true;
     config
 }
 
@@ -93,6 +95,8 @@ struct Demo {
     binding: Option<Action>,
     /// The result of the last vibration test.
     vibration: Option<&'static str>,
+    /// The last feedback event: where an app would play a sound.
+    last_feedback: Option<FeedbackEvent>,
 }
 
 impl Default for Demo {
@@ -107,6 +111,7 @@ impl Default for Demo {
             confirm_reset: false,
             binding: None,
             vibration: None,
+            last_feedback: None,
         }
     }
 }
@@ -120,6 +125,11 @@ impl eframe::App for Demo {
             } else {
                 self.screen = Screen::Main;
             }
+        }
+
+        // An app would play a sound for each of these.
+        if let Some(event) = EguiPad::feedback(&ctx).last() {
+            self.last_feedback = Some(*event);
         }
 
         egui::Panel::bottom("status").show(ui, |ui| {
@@ -137,7 +147,11 @@ impl eframe::App for Demo {
             } else {
                 ""
             };
-            ui.label(format!("Input: {device} · {pad}{editing}"));
+            let feedback = match self.last_feedback {
+                Some(e) => format!(" · last feedback: {:?} ({:?})", e.feedback, e.source),
+                None => String::new(),
+            };
+            ui.label(format!("Input: {device} · {pad}{editing}{feedback}"));
         });
 
         // Each screen gets its own id scope, so that the focus can return to
@@ -288,10 +302,10 @@ impl Demo {
         }
 
         ui.add_space(8.0);
-        let mut haptics = config.gamepad.haptics.enabled;
+        let mut haptics = config.feedback.haptics.enabled;
         if ui.checkbox(&mut haptics, "Haptic feedback").changed() {
             let mut config = config.clone();
-            config.gamepad.haptics.enabled = haptics;
+            config.feedback.haptics.enabled = haptics;
             EguiPad::set_config(&ctx, config);
         }
         if ui.button("Test vibration").clicked() {

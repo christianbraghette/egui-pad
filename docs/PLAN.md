@@ -65,7 +65,10 @@ modo nativo e su entrambi egui è ancora debole.
 | `src/action.rs` | — | `Action`, `Direction`: il vocabolario comune |
 | `src/repeat.rs` | — | Ripetizione automatica quando si tiene premuta una direzione |
 | `src/stick.rs` | — | Conversione stick analogico → direzione, con zona morta e isteresi |
-| `src/gamepad.rs` | `gilrs` | `GamepadInput`: legge gilrs e produce `Action` |
+| `src/gamepad.rs` | `gilrs` | `GamepadInput`: legge gilrs e produce `Action`; `Rumble`, la vibrazione che il controller sa fare |
+| `src/feedback/mod.rs` | — | Eventi di feedback (`Feedback`, `FeedbackEvent`) e la loro configurazione |
+| `src/feedback/tracker.rs` | `egui` | Dall'input e dal focus agli eventi: si segue l'effetto, non il tasto |
+| `src/feedback/haptics.rs` | `gilrs` | `Haptics`: quale vibrazione per quale evento |
 | `src/egui_adapter.rs` | `egui` | `ActionInjector`: applica le `Action` a egui, politica del focus, ripristino, modali |
 | `src/pad.rs` | `egui` (gamepad con `gilrs`) | `EguiPad`: il plugin, integrazione in una riga |
 
@@ -195,7 +198,7 @@ Limiti noti:
       50 ms e suonava ogni effetto due passi in più (60 ms diventavano
       200 ms): egui-pad lo compensa con una pausa silenziosa dopo l'effetto,
       verificata da un test che simula lo scheduler di gilrs.
-- [x] **Feedback aptico** (`GamepadConfig::haptics`, spento di default,
+- [x] **Feedback aptico** (`FeedbackConfig::haptics`, spento di default,
       acceso nella demo): la vibrazione segue l'effetto, non il tasto. Lo
       spostamento vibra solo se il focus si è mosso davvero (al bordo no),
       controllato all'inizio del frame dopo, quando egui l'ha applicato;
@@ -208,6 +211,15 @@ Limiti noti:
       I grilletti con vibrazione del controller Xbox non sono raggiungibili da
       gilrs: si è scelto di restare multipiattaforma.
 - [ ] Prova manuale della vibrazione con un controller reale
+- [x] **Eventi di feedback per i suoni**: egui non ha suoni. egui-pad
+      espone `EguiPad::feedback` (spostato, ripetuto, attivato, indietro), con
+      la sorgente (gamepad o tastiera). Stessa logica del feedback aptico, che
+      ora li usa: si segue l'effetto, non il tasto. Per la tastiera: frecce e
+      Tab (con la ripetizione del sistema), Invio e Spazio (non mentre si
+      scrive in un campo), Escape. Configurabile per sorgente e per evento
+      (`PadConfig::feedback`, tutto acceso di default: gli eventi non fanno
+      nulla finché l'app non li legge). La riproduzione dei suoni resta
+      all'app: si è scelto di non includere una libreria audio.
 - [ ] Adattatori per altri framework sopra lo stesso core: rimandati finché
       non serve un framework preciso. Il core (`Action`, ripetizione, stick)
       e `GamepadInput` sono già indipendenti da egui.

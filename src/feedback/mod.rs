@@ -1,0 +1,142 @@
+//! Feedback: what keyboard and gamepad input did, reported as events for
+//! the application's sounds, and turned into gamepad vibration.
+
+#[cfg(feature = "gilrs")]
+mod haptics;
+#[cfg(feature = "egui")]
+mod tracker;
+
+#[cfg(feature = "gilrs")]
+pub use haptics::Haptics;
+#[cfg(feature = "egui")]
+pub(crate) use tracker::{FeedbackTracker, Intent};
+
+/// Something keyboard or gamepad input did, worth a sound (or any other
+/// feedback). Read them with [`crate::EguiPad::feedback`].
+///
+/// They follow what happened, not which key was pressed: pressing a
+/// direction at the edge of the UI, where the focus cannot move, gives no
+/// [`Feedback::Moved`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Feedback {
+    /// The focus moved (arrows, Tab, D-pad, left stick, LB / RB).
+    Moved,
+    /// The focus moved again while a direction is held down.
+    Repeated,
+    /// A focused widget was activated: clicked, or a text field started or
+    /// stopped editing.
+    Activated,
+    /// Back (B, or Escape on the keyboard).
+    Back,
+}
+
+/// Where the input behind a [`FeedbackEvent`] came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum FeedbackSource {
+    Gamepad,
+    /// The keyboard, and actions pushed with [`crate::EguiPad::push_action`].
+    Keyboard,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct FeedbackEvent {
+    pub feedback: Feedback,
+    pub source: FeedbackSource,
+}
+
+/// All feedback, in one place: which [`FeedbackEvent`]s
+/// [`crate::EguiPad::feedback`] reports to the app (for sounds), and the
+/// gamepad vibration ([`FeedbackConfig::haptics`]).
+///
+/// The switches below filter the reported events only: everything is on by
+/// default, since events do nothing until the app reads them. Mouse and
+/// touch never produce events.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
+pub struct FeedbackConfig {
+    pub enabled: bool,
+    pub gamepad: bool,
+    pub keyboard: bool,
+    pub moved: bool,
+    pub repeated: bool,
+    pub activated: bool,
+    pub back: bool,
+    /// Vibration of the gamepad for the same events, coming from the
+    /// gamepad. Off by default.
+    #[cfg(feature = "gilrs")]
+    pub haptics: Haptics,
+}
+
+impl Default for FeedbackConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            gamepad: true,
+            keyboard: true,
+            moved: true,
+            repeated: true,
+            activated: true,
+            back: true,
+            #[cfg(feature = "gilrs")]
+            haptics: Haptics::default(),
+        }
+    }
+}
+
+impl FeedbackConfig {
+    /// Whether `event` is reported.
+    pub fn allows(&self, event: &FeedbackEvent) -> bool {
+        let source = match event.source {
+            FeedbackSource::Gamepad => self.gamepad,
+            FeedbackSource::Keyboard => self.keyboard,
+        };
+        let kind = match event.feedback {
+            Feedback::Moved => self.moved,
+            Feedback::Repeated => self.repeated,
+            Feedback::Activated => self.activated,
+            Feedback::Back => self.back,
+        };
+        self.enabled && source && kind
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(feedback: Feedback, source: FeedbackSource) -> FeedbackEvent {
+        FeedbackEvent { feedback, source }
+    }
+
+    const PAD: FeedbackSource = FeedbackSource::Gamepad;
+
+    #[test]
+    fn config_filters_by_source_and_kind() {
+        let all = FeedbackConfig::default();
+        let pad_move = event(Feedback::Moved, PAD);
+        let key_back = event(Feedback::Back, FeedbackSource::Keyboard);
+        assert!(all.allows(&pad_move) && all.allows(&key_back));
+
+        let no_keyboard = FeedbackConfig {
+            keyboard: false,
+            ..all.clone()
+        };
+        assert!(no_keyboard.allows(&pad_move) && !no_keyboard.allows(&key_back));
+
+        let no_moves = FeedbackConfig {
+            moved: false,
+            ..all.clone()
+        };
+        assert!(!no_moves.allows(&pad_move) && no_moves.allows(&key_back));
+
+        let off = FeedbackConfig {
+            enabled: false,
+            ..all
+        };
+        assert!(!off.allows(&pad_move) && !off.allows(&key_back));
+    }
+}
