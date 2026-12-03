@@ -5,7 +5,9 @@ use egui::{Context, FullOutput, RawInput, Ui, plugin::Plugin};
 
 use crate::{Action, ActionInjector, FocusPolicy, InjectorConfig, InputModality};
 #[cfg(feature = "gilrs")]
-use crate::{GamepadConfig, GamepadInput, Rumble, gilrs::Button};
+use crate::{GamepadConfig, GamepadInput, Haptics, Rumble, gilrs::Button};
+#[cfg(feature = "gilrs")]
+use egui::Id;
 
 /// Configuration for [`EguiPad`].
 #[derive(Clone, Debug, PartialEq)]
@@ -77,6 +79,8 @@ pub struct EguiPad {
     pending: Vec<Action>,
     actions: Vec<Action>,
     needs_followup_pass: bool,
+    #[cfg(feature = "gilrs")]
+    haptics: HapticTracker,
 }
 
 impl EguiPad {
@@ -89,6 +93,8 @@ impl EguiPad {
             pending: Vec::new(),
             actions: Vec::new(),
             needs_followup_pass: false,
+            #[cfg(feature = "gilrs")]
+            haptics: HapticTracker::default(),
         }
     }
 
@@ -158,8 +164,8 @@ impl EguiPad {
 
     /// Vibrates the gamepad used most recently, e.g. to confirm an action
     /// or signal an error. Returns `false` if no connected gamepad can
-    /// vibrate (or egui-pad is not installed). To confirm every Activate,
-    /// set [`GamepadConfig::activate_rumble`] instead.
+    /// vibrate (or egui-pad is not installed). For feedback on every move
+    /// and action, turn on [`GamepadConfig::haptics`] instead.
     pub fn rumble(ctx: &Context, rumble: Rumble) -> bool {
         Self::with(ctx, |pad| pad.gamepad().rumble(rumble))
     }
@@ -198,14 +204,34 @@ impl Plugin for EguiPad {
         #[cfg(feature = "gilrs")]
         {
             let now = input.time.unwrap_or_else(|| ctx.input(|i| i.time));
+            let from_gamepad = self.actions.len();
             let gamepad = self.gamepad.get_mut().unwrap_or_else(|e| e.into_inner());
             gamepad.poll(now, &mut self.actions);
+            let repeated = gamepad.navigation_repeated();
+            let feedback = self.haptics.on_gamepad_actions(
+                &self.actions[from_gamepad..],
+                repeated,
+                ctx.memory(|m| m.focused()),
+                &self.config.gamepad.haptics,
+            );
+            if let Some(rumble) = feedback {
+                self.gamepad().rumble(rumble);
+            }
         }
         self.needs_followup_pass = self.injector.inject(ctx, input, &self.actions);
     }
 
     fn on_begin_pass(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        #[cfg(feature = "gilrs")]
+        {
+            let feedback = self
+                .haptics
+                .on_begin_pass(ctx.memory(|m| m.focused()), &self.config.gamepad.haptics);
+            if let Some(rumble) = feedback {
+                self.gamepad().rumble(rumble);
+            }
+        }
         let focus_given = self.injector.begin_pass(&ctx);
 
         // Repaint requests must be made inside a pass: egui resets them when
@@ -232,6 +258,81 @@ impl Plugin for EguiPad {
 
     fn output_hook(&mut self, ctx: &Context, output: &mut FullOutput) {
         self.injector.end_pass(ctx, &mut output.platform_output);
+    }
+}
+
+/// Decides the haptic feedback for gamepad input from its effect.
+///
+/// Activate and Back vibrate at once. A move is checked once egui has
+/// applied it: egui moves the focus at the end of the pass that received
+/// the input, so the result is known at the start of the next one.
+#[cfg(feature = "gilrs")]
+#[derive(Debug, Default)]
+struct HapticTracker {
+    pending: Option<PendingMove>,
+}
+
+#[cfg(feature = "gilrs")]
+#[derive(Debug)]
+struct PendingMove {
+    /// The focus before the move.
+    before: Option<Id>,
+    repeated: bool,
+    /// Whether the pass that applies the move has begun.
+    applying: bool,
+}
+
+#[cfg(feature = "gilrs")]
+impl HapticTracker {
+    /// For the actions the gamepad produced in a pass, before they are
+    /// applied, with `focused` the widget that had the focus.
+    fn on_gamepad_actions(
+        &mut self,
+        actions: &[Action],
+        repeated: bool,
+        focused: Option<Id>,
+        haptics: &Haptics,
+    ) -> Option<Rumble> {
+        if !haptics.enabled {
+            self.pending = None;
+            return None;
+        }
+        let moves = actions
+            .iter()
+            .any(|a| matches!(a, Action::Navigate(_) | Action::Next | Action::Previous));
+        if moves {
+            self.pending = Some(PendingMove {
+                before: focused,
+                repeated,
+                applying: false,
+            });
+        }
+        if actions.contains(&Action::Activate) && focused.is_some() {
+            haptics.activated
+        } else if actions.contains(&Action::Back) {
+            haptics.back
+        } else {
+            None
+        }
+    }
+
+    /// At the start of every pass, with `focused` the widget that has the
+    /// focus.
+    fn on_begin_pass(&mut self, focused: Option<Id>, haptics: &Haptics) -> Option<Rumble> {
+        let pending = self.pending.as_mut()?;
+        if !pending.applying {
+            pending.applying = true;
+            return None;
+        }
+        let pending = self.pending.take()?;
+        if !haptics.enabled || focused.is_none() || focused == pending.before {
+            return None;
+        }
+        if pending.repeated {
+            haptics.repeated
+        } else {
+            haptics.moved
+        }
     }
 }
 
@@ -290,6 +391,94 @@ mod tests {
         let ctx = Context::default();
         assert!(!EguiPad::back_pressed(&ctx));
         assert_eq!(EguiPad::config(&ctx), None);
+    }
+
+    #[cfg(feature = "gilrs")]
+    mod haptics {
+        use super::super::*;
+        use crate::Direction;
+
+        const DOWN: Action = Action::Navigate(Direction::Down);
+
+        fn on() -> Haptics {
+            Haptics {
+                enabled: true,
+                ..Default::default()
+            }
+        }
+
+        fn id(n: u64) -> Option<Id> {
+            Some(Id::unique(n))
+        }
+
+        /// A gamepad move from focus `before` that egui turns into `after`.
+        /// Returns the feedback of each pass: input, applying pass, next.
+        fn feedback_of_move(
+            repeated: bool,
+            before: Option<Id>,
+            after: Option<Id>,
+        ) -> [Option<Rumble>; 3] {
+            let haptics = on();
+            let mut tracker = HapticTracker::default();
+            let input = tracker.on_gamepad_actions(&[DOWN], repeated, before, &haptics);
+            let applying = tracker.on_begin_pass(before, &haptics);
+            let next = tracker.on_begin_pass(after, &haptics);
+            assert!(input.is_none() && applying.is_none(), "too early");
+            [input, applying, next]
+        }
+
+        #[test]
+        fn a_move_vibrates_once_the_focus_moved() {
+            let [.., next] = feedback_of_move(false, id(1), id(2));
+            assert_eq!(next, on().moved);
+        }
+
+        #[test]
+        fn a_held_direction_vibrates_shorter() {
+            let [.., next] = feedback_of_move(true, id(1), id(2));
+            assert_eq!(next, on().repeated);
+        }
+
+        #[test]
+        fn a_move_against_the_edge_does_not_vibrate() {
+            let [.., next] = feedback_of_move(false, id(1), id(1));
+            assert_eq!(next, None);
+        }
+
+        #[test]
+        fn the_first_focus_counts_as_a_move() {
+            let [.., next] = feedback_of_move(false, None, id(1));
+            assert_eq!(next, on().moved);
+        }
+
+        #[test]
+        fn activate_vibrates_only_on_a_focused_widget() {
+            let mut tracker = HapticTracker::default();
+            let act = [Action::Activate];
+            assert_eq!(tracker.on_gamepad_actions(&act, false, None, &on()), None);
+            assert_eq!(
+                tracker.on_gamepad_actions(&act, false, id(1), &on()),
+                on().activated
+            );
+        }
+
+        #[test]
+        fn back_vibrates() {
+            let mut tracker = HapticTracker::default();
+            let back = [Action::Back];
+            assert_eq!(tracker.on_gamepad_actions(&back, false, None, &on()), on().back);
+        }
+
+        #[test]
+        fn nothing_vibrates_when_disabled() {
+            let off = Haptics::default();
+            let mut tracker = HapticTracker::default();
+            for actions in [[DOWN], [Action::Activate], [Action::Back]] {
+                assert_eq!(tracker.on_gamepad_actions(&actions, false, id(1), &off), None);
+            }
+            assert_eq!(tracker.on_begin_pass(id(2), &off), None);
+            assert_eq!(tracker.on_begin_pass(id(3), &off), None);
+        }
     }
 
     #[cfg(feature = "serde")]

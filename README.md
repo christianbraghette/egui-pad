@@ -14,8 +14,8 @@ couch-friendly, TV-style UI.
 - **Gamepad support** through [gilrs](https://gitlab.com/gilrs-project/gilrs):
   D-pad and left stick to move (with auto-repeat while held), A to activate,
   B to go back, LB / RB for previous / next, right stick to scroll.
-  Buttons can be remapped at runtime, and the gamepad can vibrate to confirm
-  actions.
+  Buttons can be remapped at runtime, and optional haptic feedback makes the
+  gamepad vibrate when the focus moves or a widget is activated.
 - **Focus that is never lost**
   - Optionally focused from the very first frame, for keyboard- and
     gamepad-first UIs.
@@ -137,22 +137,45 @@ if let Some(button) = EguiPad::take_captured_button(ctx) {
 
 While capturing, gamepad input does nothing else.
 
-### Vibration
+### Haptic feedback
+
+Turn it on and the gamepad vibrates when its input has an effect:
 
 ```rust
-// A light tick on every Activate pressed on the gamepad:
-config.gamepad.activate_rumble = Some(egui_pad::Rumble::default());
+config.gamepad.haptics.enabled = true;
+```
 
-// Or whenever the app wants, e.g. on an error:
+It follows what happens, not which button was pressed:
+
+| Event | Default vibration |
+|---|---|
+| The focus moved (D-pad, left stick, LB / RB) | 1 step |
+| The focus moved again while a direction is held | 1 step |
+| A focused widget was activated | 3 steps |
+| Back | 2 steps |
+
+A step is 50 ms (`Rumble::STEP`), on the weak motor at 70%. Pressing a
+direction at the edge of the UI, where the focus cannot move, does not
+vibrate, and neither does Activate with nothing focused. Held directions
+have their own, short vibration, so that fast steps do not merge into a
+buzz. Each
+entry of `Haptics` is a `Rumble` (strength of the strong and weak motors,
+duration), or `None` to turn it off. Keyboard input never vibrates.
+
+The app can also vibrate the gamepad itself, e.g. on an error:
+
+```rust
 EguiPad::rumble(ctx, egui_pad::Rumble {
-    strong: 0.8,
-    weak: 0.8,
-    duration: std::time::Duration::from_millis(300),
+    strong: 0.5,
+    weak: 0.0,
+    duration: egui_pad::Rumble::STEP * 2,
 });
 ```
 
-The gamepad used most recently vibrates. Where vibration is not supported
-(some gamepads, the web), nothing happens and `rumble` returns `false`.
+The gamepad used most recently vibrates. Durations are rounded up to whole
+steps. The weak motor gives the crispest feedback; the strong motor and
+long durations feel like a buzz. Where vibration is not supported (some
+gamepads, the web), nothing happens and `rumble` returns `false`.
 
 ## Cargo features
 
@@ -197,7 +220,8 @@ cargo run --example demo -- --pointer-first # focus on first arrow press
 ```
 
 The demo has buttons, a text field, a slider, checkboxes, a scrolling list,
-a modal dialog and a controls screen (button remapping, vibration). None of
+a modal dialog and a controls screen (button remapping, haptic feedback).
+Haptic feedback is on in the demo. None of
 its UI code is gamepad-specific.
 
 It also runs in the browser: see [web/README.md](web/README.md).

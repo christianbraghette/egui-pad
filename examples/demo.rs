@@ -19,11 +19,14 @@ use eframe::egui;
 use egui_pad::{Action, EguiPad, InputModality, PadConfig, Rumble, gilrs::Button};
 
 fn config(pointer_first: bool) -> PadConfig {
-    if pointer_first {
+    let mut config = if pointer_first {
         PadConfig::default()
     } else {
         PadConfig::directional_first()
-    }
+    };
+    // The gamepad vibrates when the focus moves and on Activate / Back.
+    config.gamepad.haptics.enabled = true;
+    config
 }
 
 fn app_creator(config: PadConfig) -> eframe::AppCreator<'static> {
@@ -285,19 +288,14 @@ impl Demo {
         }
 
         ui.add_space(8.0);
-        let mut vibrate = config.gamepad.activate_rumble.is_some();
-        if ui.checkbox(&mut vibrate, "Vibrate on Activate").changed() {
+        let mut haptics = config.gamepad.haptics.enabled;
+        if ui.checkbox(&mut haptics, "Haptic feedback").changed() {
             let mut config = config.clone();
-            config.gamepad.activate_rumble = vibrate.then(Rumble::default);
+            config.gamepad.haptics.enabled = haptics;
             EguiPad::set_config(&ctx, config);
         }
         if ui.button("Test vibration").clicked() {
-            let rumble = Rumble {
-                strong: 0.8,
-                weak: 0.8,
-                duration: std::time::Duration::from_millis(300),
-            };
-            self.vibration = Some(if EguiPad::rumble(&ctx, rumble) {
+            self.vibration = Some(if EguiPad::rumble(&ctx, Rumble::default()) {
                 "Vibrating."
             } else {
                 "No connected gamepad can vibrate."

@@ -77,6 +77,11 @@ impl ButtonMap {
 /// Gamepads have a strong (low frequency) and a weak (high frequency) motor;
 /// each strength goes from 0 to 1. Not every gamepad or platform supports
 /// vibration: where it does not, nothing happens.
+///
+/// gilrs drives the motors in steps of [`Rumble::STEP`] (50 ms): the
+/// duration is rounded up to a whole number of steps. The weak motor gives
+/// the crispest feedback; the strong one and long durations feel like a
+/// buzz.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
@@ -87,23 +92,40 @@ pub struct Rumble {
 }
 
 impl Default for Rumble {
-    /// A light tick, suitable as a confirmation.
+    /// A confirmation: three steps on the weak motor at 70%.
     fn default() -> Self {
         Self {
             strong: 0.0,
-            weak: 0.5,
-            duration: Duration::from_millis(60),
+            weak: 0.7,
+            duration: Rumble::STEP * 3,
         }
     }
 }
 
 impl Rumble {
-    fn ticks(&self) -> Ticks {
-        Ticks::from_ms(self.duration.as_millis().try_into().unwrap_or(u32::MAX))
+    /// The time resolution of gilrs' force feedback.
+    pub const STEP: Duration = Duration::from_millis(50);
+
+    /// The same vibration, lasting `steps` steps of [`Rumble::STEP`].
+    pub fn with_steps(self, steps: u32) -> Self {
+        Self {
+            duration: Self::STEP * steps,
+            ..self
+        }
+    }
+
+    /// The duration in gilrs steps, at least one.
+    fn steps(&self) -> Ticks {
+        Ticks::from_ms(self.duration.as_millis().clamp(1, u32::MAX.into()) as u32)
+    }
+
+    /// How long gilrs keeps the effect: as many steps as it plays.
+    fn repeat(&self) -> Repeat {
+        Repeat::For(self.steps())
     }
 
     fn base_effects(&self) -> impl Iterator<Item = BaseEffect> {
-        let play_for = self.ticks();
+        let play_for = self.steps();
         [
             BaseEffectType::Strong {
                 magnitude: magnitude(self.strong),
@@ -115,8 +137,13 @@ impl Rumble {
         .into_iter()
         .map(move |kind| BaseEffect {
             kind,
+            // gilrs stops an effect one step after its `Repeat::For`, and
+            // still plays it in that step. A silent pause of two steps after
+            // the vibration covers that step, so the rumble lasts exactly
+            // its own steps (one step: 50 ms, not 100).
             scheduling: Replay {
                 play_for,
+                with_delay: Rumble::STEP.mul_f32(2.0).into(),
                 ..Default::default()
             },
             ..Default::default()
@@ -127,6 +154,42 @@ impl Rumble {
 /// A motor strength from 0 to 1 as a gilrs magnitude.
 fn magnitude(strength: f32) -> u16 {
     (strength.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16
+}
+
+/// Haptic feedback: the gamepad vibrates when gamepad input has an effect.
+///
+/// It follows what happens, not which button was pressed: a move vibrates
+/// only if the focus actually moved (nothing at the edge of the UI), and
+/// Activate only if a widget had the focus. Keyboard input never vibrates.
+/// Each kind of feedback can be turned off with `None`. Off by default.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
+pub struct Haptics {
+    pub enabled: bool,
+    /// The focus moved (D-pad, left stick, LB / RB).
+    pub moved: Option<Rumble>,
+    /// The focus moved again while a direction is held. Keep it short, so
+    /// that fast steps do not merge into a buzz.
+    pub repeated: Option<Rumble>,
+    /// A widget was activated (clicked, or a text field started or stopped
+    /// editing).
+    pub activated: Option<Rumble>,
+    /// Back was pressed.
+    pub back: Option<Rumble>,
+}
+
+impl Default for Haptics {
+    fn default() -> Self {
+        let rumble = Rumble::default();
+        Self {
+            enabled: false,
+            moved: Some(rumble.with_steps(1)),
+            repeated: Some(rumble.with_steps(1)),
+            activated: Some(rumble.with_steps(3)),
+            back: Some(rumble.with_steps(2)),
+        }
+    }
 }
 
 /// Configuration for [`GamepadInput`].
@@ -145,9 +208,9 @@ pub struct GamepadConfig {
     pub right_stick_scrolls: bool,
     /// Pace of scroll steps while the right stick is held.
     pub scroll_repeat: RepeatConfig,
-    /// A vibration to confirm each Activate pressed on the gamepad. Off by
-    /// default.
-    pub activate_rumble: Option<Rumble>,
+    /// Vibration when gamepad input has an effect. Applied by
+    /// [`crate::EguiPad`], which knows where the focus went.
+    pub haptics: Haptics,
 }
 
 impl Default for GamepadConfig {
@@ -162,7 +225,7 @@ impl Default for GamepadConfig {
                 initial_delay: 0.15,
                 interval: 0.1,
             },
-            activate_rumble: None,
+            haptics: Haptics::default(),
         }
     }
 }
@@ -202,6 +265,8 @@ pub struct GamepadInput {
     /// The vibration playing, kept alive until it ends: gilrs stops an
     /// effect when it is dropped.
     rumble: Option<Effect>,
+    /// Whether the navigation of the last poll was an auto-repeat step.
+    navigation_repeated: bool,
 }
 
 impl GamepadInput {
@@ -218,6 +283,7 @@ impl GamepadInput {
             capture: Capture::Off,
             last_used: None,
             rumble: None,
+            navigation_repeated: false,
         }
     }
 
@@ -272,6 +338,12 @@ impl GamepadInput {
         }
     }
 
+    /// Whether the [`Action::Navigate`] of the last [`GamepadInput::poll`]
+    /// was an auto-repeat step of a held direction, rather than a new press.
+    pub fn navigation_repeated(&self) -> bool {
+        self.navigation_repeated
+    }
+
     /// Vibrates the gamepad used most recently (or, before any input, every
     /// connected gamepad that can vibrate), replacing any vibration still
     /// playing. Returns `false` if no gamepad could vibrate.
@@ -295,7 +367,7 @@ impl GamepadInput {
         }
         let effect = builder
             .gamepads(&targets)
-            .repeat(Repeat::For(rumble.ticks()))
+            .repeat(rumble.repeat())
             .finish(gilrs);
         match effect {
             Ok(effect) if effect.play().is_ok() => {
@@ -309,6 +381,7 @@ impl GamepadInput {
     /// Reads pending gamepad input at time `now` (seconds, any monotonic
     /// clock) and appends the resulting actions to `out`.
     pub fn poll(&mut self, now: f64, out: &mut Vec<Action>) {
+        self.navigation_repeated = false;
         let Some(gilrs) = self.gilrs.as_mut() else {
             return;
         };
@@ -317,7 +390,6 @@ impl GamepadInput {
         // never lost. The D-pad press is remembered for the same reason.
         let mut tapped = None;
         let capturing = self.capture == Capture::Waiting;
-        let mut activated = false;
         while let Some(event) = gilrs.next_event() {
             if matches!(
                 event.event,
@@ -335,16 +407,9 @@ impl GamepadInput {
             } else if let Some(direction) = dpad_direction(button) {
                 tapped = Some(direction);
             } else if let Some(action) = self.config.buttons.action_for(button) {
-                activated |= action == Action::Activate;
                 out.push(action);
             }
         }
-        if activated && let Some(rumble) = self.config.activate_rumble {
-            self.rumble(rumble);
-        }
-        let Some(gilrs) = self.gilrs.as_mut() else {
-            return;
-        };
 
         // Held directions come from the current state, for auto-repeat.
         let mut dpad = None;
@@ -389,7 +454,10 @@ impl GamepadInput {
         };
 
         let held = dpad.or(self.left_stick);
-        if let Some(direction) = self.repeat.update(held, now).or(tapped) {
+        let was_held = self.repeat.held();
+        let step = self.repeat.update(held, now);
+        if let Some(direction) = step.or(tapped) {
+            self.navigation_repeated = step.is_some() && was_held == step && tapped.is_none();
             out.push(Action::Navigate(direction));
         }
         if let Some(direction) = self.scroll_repeat.update(self.right_stick, now) {
@@ -443,6 +511,17 @@ mod tests {
     }
 
     #[test]
+    fn haptics_follow_the_proposed_durations() {
+        let haptics = Haptics::default();
+        assert!(!haptics.enabled, "off unless the app asks");
+        let steps = |r: Option<Rumble>| r.unwrap().duration.as_millis() / 50;
+        assert_eq!(steps(haptics.moved), 1);
+        assert_eq!(steps(haptics.repeated), 1);
+        assert_eq!(steps(haptics.activated), 3);
+        assert_eq!(steps(haptics.back), 2);
+    }
+
+    #[test]
     fn rumble_strength_is_clamped() {
         assert_eq!(magnitude(0.0), 0);
         assert_eq!(magnitude(1.0), u16::MAX);
@@ -468,6 +547,43 @@ mod tests {
         );
         assert_eq!(effects[1].kind, BaseEffectType::Weak { magnitude: 0 });
         assert!(effects.iter().all(|e| e.scheduling.play_for == Ticks::from_ms(200)));
+    }
+
+    /// Which steps of `rumble` gilrs plays, simulating its scheduler:
+    /// at each step it computes the strength, and stops the effect once the
+    /// step count is past `Repeat::For`, still playing that step.
+    fn audible_steps(rumble: Rumble) -> usize {
+        let Repeat::For(max) = rumble.repeat() else {
+            panic!("the rumble must end");
+        };
+        let effect = rumble.base_effects().last().unwrap();
+        let (play_for, cycle) = (effect.scheduling.play_for, effect.scheduling.dur());
+        let step = Ticks::from_ms(Rumble::STEP.as_millis() as u32);
+        let mut audible = 0;
+        let mut t = Ticks::from_ms(0);
+        loop {
+            let stopping = t > max;
+            if t % cycle < play_for {
+                audible += 1;
+            }
+            if stopping {
+                return audible;
+            }
+            t += step;
+        }
+    }
+
+    #[test]
+    fn rumble_lasts_exactly_its_steps() {
+        let with = |ms| Rumble {
+            duration: Duration::from_millis(ms),
+            ..Default::default()
+        };
+        assert_eq!(audible_steps(Rumble::default().with_steps(1)), 1, "one 50 ms step");
+        assert_eq!(audible_steps(Rumble::default()), 3);
+        assert_eq!(audible_steps(with(0)), 1);
+        assert_eq!(audible_steps(with(60)), 2, "rounded up");
+        assert_eq!(audible_steps(with(300)), 6);
     }
 
     #[test]

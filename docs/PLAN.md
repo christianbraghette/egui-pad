@@ -188,11 +188,25 @@ Limiti noti:
       gamepad compare solo dopo la prima pressione di un tasto (regola della
       Gamepad API).
 - [ ] Prova manuale della demo web con un controller reale
-- [x] **Vibrazione**: `Rumble` (motore forte e debole, durata),
-      `EguiPad::rumble` per l'app e `GamepadConfig::activate_rumble` per
-      confermare ogni Activate (spento di default). Vibra il gamepad usato per
-      ultimo. Non disponibile sul web (gilrs non la supporta su wasm) e su
-      gamepad senza force feedback: `rumble` restituisce `false`.
+- [x] **Vibrazione**: `Rumble` (motore forte e debole, durata) ed
+      `EguiPad::rumble` per l'app. Vibra il gamepad usato per ultimo. Non
+      disponibile sul web (gilrs non la supporta su wasm) e su gamepad senza
+      force feedback: `rumble` restituisce `false`. gilrs lavora a passi da
+      50 ms e suonava ogni effetto due passi in più (60 ms diventavano
+      200 ms): egui-pad lo compensa con una pausa silenziosa dopo l'effetto,
+      verificata da un test che simula lo scheduler di gilrs.
+- [x] **Feedback aptico** (`GamepadConfig::haptics`, spento di default,
+      acceso nella demo): la vibrazione segue l'effetto, non il tasto. Lo
+      spostamento vibra solo se il focus si è mosso davvero (al bordo no),
+      controllato all'inizio del frame dopo, quando egui l'ha applicato;
+      Activate solo se un widget aveva il focus. Durate di default: 1 passo
+      per lo spostamento, 1 per i passi ripetuti tenendo premuta una
+      direzione (corti per non fondersi in un ronzio), 3 per Activate, 2 per
+      Back;
+      motore debole al 70%. Ognuna configurabile o disattivabile. La tastiera
+      non fa vibrare.
+      I grilletti con vibrazione del controller Xbox non sono raggiungibili da
+      gilrs: si è scelto di restare multipiattaforma.
 - [ ] Prova manuale della vibrazione con un controller reale
 - [ ] Adattatori per altri framework sopra lo stesso core: rimandati finché
       non serve un framework preciso. Il core (`Action`, ripetizione, stick)

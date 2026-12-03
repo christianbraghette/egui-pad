@@ -11,8 +11,9 @@
 //!
 //! - **Gamepad input** through [gilrs](https://docs.rs/gilrs): D-pad and left
 //!   stick to move (with auto-repeat), A to activate, B to go back, LB / RB
-//!   for previous / next, right stick to scroll. Optional vibration
-//!   ([`Rumble`]) to confirm actions.
+//!   for previous / next, right stick to scroll. Optional haptic feedback
+//!   ([`Haptics`]): the gamepad vibrates when the focus moves or a widget is
+//!   activated.
 //! - **Focus that is never lost**: it can be there from the first frame
 //!   ([`FocusPolicy::Always`]); it comes back to where it was after a dialog
 //!   closes or a screen changes; it moves into modal dialogs and stays there.
@@ -106,7 +107,7 @@ pub use stick::{StickConfig, stick_direction};
 #[cfg(feature = "gilrs")]
 mod gamepad;
 #[cfg(feature = "gilrs")]
-pub use gamepad::{ButtonMap, GamepadConfig, GamepadInput, Rumble};
+pub use gamepad::{ButtonMap, GamepadConfig, GamepadInput, Haptics, Rumble};
 #[cfg(feature = "gilrs")]
 pub use gilrs;
 

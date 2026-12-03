@@ -43,6 +43,11 @@ impl DirectionalRepeat {
         &self.config
     }
 
+    /// The direction being held, as of the last update.
+    pub fn held(&self) -> Option<Direction> {
+        self.held
+    }
+
     /// Feed the currently held direction (if any) at time `now`, in seconds.
     /// Returns the direction to step in, if a step is due.
     pub fn update(&mut self, held: Option<Direction>, now: f64) -> Option<Direction> {
