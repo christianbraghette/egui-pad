@@ -6,6 +6,7 @@ edition = "2024"
 rust-version = "1.88"
 description = "Make any egui UI usable with keyboard and gamepad as well as mouse and touch: spatial focus, gamepad input, TV-style text fields."
 readme = "README.md"
+documentation = "https://docs.rs/egui-pad"
 license = "MIT OR Apache-2.0"
 keywords = ["egui", "gamepad", "focus", "navigation", "gui"]
 categories = ["gui", "game-development"]
