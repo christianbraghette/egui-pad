@@ -34,8 +34,11 @@ impl Intent {
             Action::Navigate(_) | Action::Next | Action::Previous => {
                 self.moves = Some(self.moves.unwrap_or(true) && repeated);
             }
-            Action::Activate => self.activates = true,
-            Action::Back => self.back = true,
+            // Opening a context menu presses the widget, as Activate does.
+            Action::Activate | Action::ContextMenu => self.activates = true,
+            // Closing every popup sounds like Back (the plugin drops it when
+            // nothing was open).
+            Action::Back | Action::CloseAll => self.back = true,
             Action::Menu => self.menu = true,
             Action::View => self.view = true,
             Action::PreviousTab => self.previous_tab = true,
@@ -47,7 +50,9 @@ impl Intent {
     /// The intent of keyboard `events`. `editing` tells whether a text
     /// field is being edited, where Enter and Space are text, not a click
     /// and `keys` (the shortcuts, off while editing) do not apply.
-    pub fn of_keys(events: &[Event], editing: bool, keys: &KeyMap) -> Self {
+    /// `escape_hold`: Escape alone gives its actions from its timing, not
+    /// from its key events (see `InjectorConfig::escape_hold`).
+    pub fn of_keys(events: &[Event], editing: bool, keys: &KeyMap, escape_hold: bool) -> Self {
         let mut intent = Self::default();
         for event in events {
             let Event::Key {
@@ -60,7 +65,12 @@ impl Intent {
             else {
                 continue;
             };
-            if !editing && let Some(action) = keys.action_for(*key, *modifiers) {
+            if escape_hold && *key == Key::Escape && !modifiers.any() {
+                continue;
+            }
+            if (!editing || *key == Key::Escape)
+                && let Some(action) = keys.action_for(*key, *modifiers)
+            {
                 // Holding a shortcut repeats scrolling only, as in the
                 // injector.
                 if !*repeat {
@@ -271,7 +281,7 @@ mod tests {
     fn keys_are_read_as_intents() {
         let none = Modifiers::NONE;
         let keys = KeyMap::default();
-        let of = |events: &[Event]| Intent::of_keys(events, false, &keys);
+        let of = |events: &[Event]| Intent::of_keys(events, false, &keys, false);
         assert_eq!(of(&[key(Key::ArrowDown, false, none)]).moves, Some(false));
         assert_eq!(of(&[key(Key::ArrowDown, true, none)]).moves, Some(true));
         assert_eq!(
@@ -299,16 +309,16 @@ mod tests {
     fn shortcuts_are_read_as_their_actions() {
         let keys = KeyMap::default();
         let alt_right = [key(Key::ArrowRight, false, Modifiers::ALT)];
-        let intent = Intent::of_keys(&alt_right, false, &keys);
+        let intent = Intent::of_keys(&alt_right, false, &keys, false);
         assert!(intent.next_tab);
         assert_eq!(intent.moves, None);
         assert!(
-            !Intent::of_keys(&alt_right, true, &keys).next_tab,
+            !Intent::of_keys(&alt_right, true, &keys, false).next_tab,
             "not while editing"
         );
         let held = [key(Key::ArrowLeft, true, Modifiers::ALT)];
         assert!(
-            !Intent::of_keys(&held, false, &keys).previous_tab,
+            !Intent::of_keys(&held, false, &keys, false).previous_tab,
             "no repeat"
         );
     }
@@ -340,6 +350,6 @@ mod tests {
     fn enter_and_space_are_text_while_editing() {
         let none = Modifiers::NONE;
         let events = [key(Key::Enter, false, none), key(Key::Space, false, none)];
-        assert!(!Intent::of_keys(&events, true, &KeyMap::default()).activates);
+        assert!(!Intent::of_keys(&events, true, &KeyMap::default(), false).activates);
     }
 }

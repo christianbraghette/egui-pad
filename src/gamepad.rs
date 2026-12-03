@@ -20,14 +20,26 @@ use crate::{
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 pub struct ButtonMap {
+    /// [`Action::Activate`]: A (`South`).
     pub activate: Vec<Button>,
+    /// [`Action::Back`]: B (`East`).
     pub back: Vec<Button>,
+    /// [`Action::Next`]: RB (`RightTrigger`).
     pub next: Vec<Button>,
+    /// [`Action::Previous`]: LB (`LeftTrigger`).
     pub previous: Vec<Button>,
+    /// [`Action::Menu`]: Start.
     pub menu: Vec<Button>,
+    /// [`Action::View`]: Select (View).
     pub view: Vec<Button>,
+    /// [`Action::PreviousTab`]: LT (`LeftTrigger2`).
     pub previous_tab: Vec<Button>,
+    /// [`Action::NextTab`]: RT (`RightTrigger2`).
     pub next_tab: Vec<Button>,
+    /// [`Action::CloseAll`]: X (`West`).
+    pub close_all: Vec<Button>,
+    /// [`Action::ContextMenu`]: Y (`North`).
+    pub context_menu: Vec<Button>,
 }
 
 impl Default for ButtonMap {
@@ -43,15 +55,20 @@ impl Default for ButtonMap {
             // The analog triggers: LT / RT.
             previous_tab: vec![Button::LeftTrigger2],
             next_tab: vec![Button::RightTrigger2],
+            // X and Y.
+            close_all: vec![Button::West],
+            context_menu: vec![Button::North],
         }
     }
 }
 
 impl ButtonMap {
     /// Every action a gamepad button can be bound to.
-    pub const BINDABLE: [Action; 8] = [
+    pub const BINDABLE: [Action; 10] = [
         Action::Activate,
         Action::Back,
+        Action::CloseAll,
+        Action::ContextMenu,
         Action::Next,
         Action::Previous,
         Action::Menu,
@@ -72,6 +89,8 @@ impl ButtonMap {
             Action::View => &self.view,
             Action::PreviousTab => &self.previous_tab,
             Action::NextTab => &self.next_tab,
+            Action::CloseAll => &self.close_all,
+            Action::ContextMenu => &self.context_menu,
             Action::Navigate(_) | Action::Scroll(_) => return None,
         })
     }
@@ -86,6 +105,8 @@ impl ButtonMap {
             Action::View => &mut self.view,
             Action::PreviousTab => &mut self.previous_tab,
             Action::NextTab => &mut self.next_tab,
+            Action::CloseAll => &mut self.close_all,
+            Action::ContextMenu => &mut self.context_menu,
             Action::Navigate(_) | Action::Scroll(_) => return None,
         })
     }
@@ -128,8 +149,11 @@ impl ButtonMap {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 pub struct Rumble {
+    /// Strength of the strong (low-frequency) motor, 0..=1.
     pub strong: f32,
+    /// Strength of the weak (high-frequency) motor, 0..=1.
     pub weak: f32,
+    /// How long it lasts, rounded up to whole [`Rumble::STEP`]s.
     pub duration: Duration,
 }
 
@@ -203,6 +227,7 @@ fn magnitude(strength: f32) -> u16 {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 pub struct GamepadConfig {
+    /// Which buttons give which action.
     pub buttons: ButtonMap,
     /// Auto-repeat while a direction is held (D-pad, left stick).
     pub repeat: RepeatConfig,
@@ -301,6 +326,7 @@ impl GamepadInput {
             .is_some_and(|g| g.gamepads().next().is_some())
     }
 
+    /// Its configuration.
     pub fn config(&self) -> &GamepadConfig {
         &self.config
     }
@@ -486,7 +512,8 @@ mod tests {
         assert_eq!(map.action_for(Button::East), Some(Action::Back));
         assert_eq!(map.action_for(Button::RightTrigger), Some(Action::Next));
         assert_eq!(map.action_for(Button::LeftTrigger), Some(Action::Previous));
-        assert_eq!(map.action_for(Button::North), None);
+        assert_eq!(map.action_for(Button::North), Some(Action::ContextMenu));
+        assert_eq!(map.action_for(Button::West), Some(Action::CloseAll));
         assert_eq!(map.action_for(Button::Start), Some(Action::Menu));
         assert_eq!(map.action_for(Button::Select), Some(Action::View));
         assert_eq!(

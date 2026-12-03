@@ -71,15 +71,20 @@ impl Feedback {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FeedbackSource {
+    /// A gamepad button or stick.
     Gamepad,
     /// The keyboard, and actions pushed with [`crate::EguiPad::push_action`].
     Keyboard,
 }
 
+/// One thing keyboard or gamepad input did, reported by
+/// [`crate::EguiPad::feedback`] for the app to play a sound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FeedbackEvent {
+    /// What happened.
     pub feedback: Feedback,
+    /// Which device did it.
     pub source: FeedbackSource,
 }
 
@@ -94,14 +99,23 @@ pub struct FeedbackEvent {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 pub struct FeedbackConfig {
+    /// Whether any event is reported.
     pub enabled: bool,
+    /// Events from the gamepad.
     pub gamepad: bool,
+    /// Events from the keyboard (and pushed actions).
     pub keyboard: bool,
+    /// [`Feedback::Moved`].
     pub moved: bool,
+    /// [`Feedback::Repeated`].
     pub repeated: bool,
+    /// [`Feedback::Activated`].
     pub activated: bool,
+    /// [`Feedback::Back`].
     pub back: bool,
+    /// [`Feedback::Menu`].
     pub menu: bool,
+    /// [`Feedback::View`].
     pub view: bool,
     /// Both [`Feedback::PreviousTab`] and [`Feedback::NextTab`].
     pub tabs: bool,

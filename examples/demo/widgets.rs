@@ -102,10 +102,14 @@ impl Widgets {
         Self::section(
             ui,
             "Buttons",
-            "Kinds of buttons in one row: Left / Right move along it. The disabled one is skipped.",
+            "Kinds of buttons in one row: Left / Right move along it. The disabled one is skipped. Rest on one to see its tooltip.",
         );
         ui.horizontal(|ui| {
-            if ui.button("Button").clicked() {
+            if ui
+                .button("Button")
+                .on_hover_text("Counts the clicks")
+                .clicked()
+            {
                 self.clicks += 1;
             }
             if ui.small_button("Small").clicked() {
@@ -115,8 +119,10 @@ impl Widgets {
             if ui.link("Link").clicked() {
                 self.clicks += 1;
             }
-            ui.toggle_value(&mut self.bold, "Bold");
-            ui.toggle_value(&mut self.italic, "Italic");
+            ui.toggle_value(&mut self.bold, "Bold")
+                .on_hover_text("Shown as the focused widget's tooltip, as on hover");
+            ui.toggle_value(&mut self.italic, "Italic")
+                .on_hover_text("Italic text");
             ui.label(format!("Clicks: {}", self.clicks));
         });
         ui.horizontal(|ui| {
@@ -218,7 +224,7 @@ impl Widgets {
         Self::section(
             ui,
             "Popups",
-            "A menu with a submenu, and a colour picker. The context menu needs a right click.",
+            "A menu with a submenu, a colour picker and a context menu (Y, or Shift + F10).              B closes the innermost popup, X all of them.",
         );
         ui.horizontal(|ui| {
             ui.menu_button("Menu", |ui| {
@@ -239,9 +245,11 @@ impl Widgets {
             });
             ui.color_edit_button_srgba(&mut self.color);
             ui.button("Right-click me").context_menu(|ui| {
-                if ui.button("Copy").clicked() {
-                    self.menu_choice = "Copy".to_owned();
-                    ui.close();
+                for item in ["Copy", "Paste"] {
+                    if ui.button(item).clicked() {
+                        self.menu_choice = item.to_owned();
+                        ui.close();
+                    }
                 }
             });
             ui.label(format!("Chosen: {}", self.menu_choice));
@@ -403,9 +411,9 @@ mod tests {
     }
 
     #[test]
-    fn sliders_keep_the_focus_while_changing_value() {
+    fn direct_sliders_keep_the_focus_while_changing_value() {
         let mut widgets = Widgets::default();
-        let mut screen = Harness::new(|ui| widgets.ui(ui));
+        let mut screen = Harness::with_config(crate::harness::direct(), |ui| widgets.ui(ui));
         screen.focus("Integer slider");
         assert_eq!(screen.after(&[Right]).as_deref(), Some("Integer slider"));
         assert_eq!(
@@ -473,6 +481,98 @@ mod tests {
         );
         assert!(!screen.focused_in_popup());
         assert!(!screen.back_pressed(), "Back went to the app too");
+    }
+
+    #[test]
+    fn back_closes_the_submenu_first_and_x_goes_straight_back() {
+        use egui_pad::Action;
+        let mut widgets = Widgets::default();
+        let mut screen = Harness::new(|ui| widgets.ui(ui));
+        let open_submenu = |screen: &mut Harness<_>| {
+            screen.focus("Menu");
+            screen.push(Action::Activate);
+            assert_eq!(screen.after(&[Down]).as_deref(), Some("Open"));
+            assert_eq!(screen.after(&[Down, Down, Down]).as_deref(), Some("More"));
+            screen.push(Action::Activate);
+            assert_eq!(
+                screen.focused().as_deref(),
+                Some("Export"),
+                "into the submenu"
+            );
+        };
+        open_submenu(&mut screen);
+        screen.push(Action::Back);
+        assert!(!screen.back_pressed(), "not the app's yet");
+        assert_eq!(
+            screen.focused().as_deref(),
+            Some("More"),
+            "back on its button"
+        );
+        assert!(
+            egui::Popup::is_any_open(screen.ctx()),
+            "the menu stays open"
+        );
+        screen.run(3);
+        assert_eq!(
+            screen.after(&[Up]).as_deref(),
+            Some("Close"),
+            "the submenu is closed"
+        );
+        screen.push(Action::Back);
+        assert!(!egui::Popup::is_any_open(screen.ctx()));
+        assert_eq!(screen.focused().as_deref(), Some("Menu"));
+        assert!(!screen.back_pressed(), "still not the app's");
+
+        open_submenu(&mut screen);
+        screen.push(Action::CloseAll);
+        assert!(
+            !egui::Popup::is_any_open(screen.ctx()),
+            "X closes everything"
+        );
+        assert!(screen.back_pressed(), "and straight back to the app");
+    }
+
+    #[test]
+    fn y_opens_the_context_menu() {
+        use egui_pad::Action;
+        let mut widgets = Widgets::default();
+        let mut screen = Harness::new(|ui| widgets.ui(ui));
+        screen.focus("Right-click me");
+        screen.push(Action::ContextMenu);
+        // Scrolled into view, then clicked.
+        screen.run(2);
+        assert!(egui::Popup::is_any_open(screen.ctx()), "no context menu");
+        assert_eq!(screen.after(&[Down]).as_deref(), Some("Copy"));
+        assert_eq!(screen.after(&[Down]).as_deref(), Some("Paste"));
+        screen.push(Action::Activate);
+        screen.run(2);
+        assert!(!egui::Popup::is_any_open(screen.ctx()));
+        drop(screen);
+        assert_eq!(widgets.menu_choice, "Paste");
+    }
+
+    #[test]
+    fn sliders_wait_for_activate() {
+        use egui_pad::Action;
+        let mut widgets = Widgets::default();
+        let mut screen = Harness::new(|ui| widgets.ui(ui));
+        screen.focus("Integer slider");
+        // Right moves on, to the number beside it: the value stays.
+        assert_eq!(screen.after(&[Right]).as_deref(), Some("SpinButton 3"));
+        assert_eq!(screen.after(&[Left]).as_deref(), Some("Integer slider"));
+        screen.push(Action::Activate);
+        assert_eq!(
+            screen.after(&[Right, Right]).as_deref(),
+            Some("Integer slider")
+        );
+        screen.push(Action::Back);
+        assert!(!screen.back_pressed(), "Back stops adjusting");
+        assert_eq!(screen.after(&[Right]).as_deref(), Some("SpinButton 5"));
+        // The vertical slider is no trap: Up and Down leave it.
+        screen.focus("Slider 40");
+        assert_eq!(screen.after(&[Up]).as_deref(), Some("Stepped slider"));
+        drop(screen);
+        assert_eq!(widgets.level, 5);
     }
 
     #[test]

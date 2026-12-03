@@ -2,9 +2,13 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Direction {
+    /// Towards the top of the screen.
     Up,
+    /// Towards the bottom of the screen.
     Down,
+    /// Towards the left edge.
     Left,
+    /// Towards the right edge.
     Right,
 }
 
@@ -42,8 +46,17 @@ pub enum Action {
     Previous,
     /// Press the focused widget (like Enter or a click).
     Activate,
-    /// Go back: close a popup, leave a screen. Handled by the application.
+    /// Go back: stop editing a text field, close the innermost popup (a
+    /// submenu before its menu); otherwise handled by the application
+    /// (leave a screen…).
     Back,
+    /// Back all the way at once: stop editing, close every open popup (a
+    /// menu with its submenus, a combo box), and go back in the application
+    /// as [`Action::Back`] does once nothing else is open (the application
+    /// sees it as Back).
+    CloseAll,
+    /// Open the context menu of the focused widget, as a right click would.
+    ContextMenu,
     /// Open the main menu, or pause. Handled by the application.
     Menu,
     /// A secondary view: options, details, a different layout. Handled by

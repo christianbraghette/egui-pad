@@ -13,6 +13,7 @@ use crate::Rumble;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 pub struct Haptics {
+    /// Whether the gamepad vibrates at all. Off by default.
     pub enabled: bool,
     /// The focus moved (D-pad, left stick, LB / RB).
     pub moved: Option<Rumble>,

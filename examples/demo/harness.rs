@@ -15,8 +15,12 @@ pub struct Harness<S> {
 impl<S: FnMut(&mut egui::Ui)> Harness<S> {
     /// `screen` draws the screen in a central panel, every pass.
     pub fn new(screen: S) -> Self {
+        Self::with_config(PadConfig::directional_first(), screen)
+    }
+
+    pub fn with_config(config: PadConfig, screen: S) -> Self {
         let ctx = egui::Context::default();
-        EguiPad::install(&ctx, PadConfig::directional_first());
+        EguiPad::install(&ctx, config);
         // In debug builds egui then keeps each widget's label and value.
         ctx.global_style_mut(|style| style.debug.show_interactive_widgets = true);
         let mut harness = Self {
@@ -133,4 +137,11 @@ impl<S: FnMut(&mut egui::Ui)> Harness<S> {
             })
         })
     }
+}
+
+/// The demo's config with sliders adjusted at once by the arrows.
+pub fn direct() -> egui_pad::PadConfig {
+    let mut config = egui_pad::PadConfig::directional_first();
+    config.injector.slider_mode = egui_pad::SliderMode::Direct;
+    config
 }

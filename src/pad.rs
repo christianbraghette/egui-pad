@@ -15,9 +15,11 @@ use crate::{GamepadConfig, GamepadInput, Rumble, gilrs::Button};
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 pub struct PadConfig {
+    /// How actions are applied to egui: focus, keys, sliders, tooltips.
     pub injector: InjectorConfig,
     /// Which events [`EguiPad::feedback`] reports.
     pub feedback: FeedbackConfig,
+    /// Gamepad buttons, sticks and auto-repeat.
     #[cfg(feature = "gilrs")]
     pub gamepad: GamepadConfig,
     /// How often to poll while a gamepad is connected. Gamepad input does not
@@ -96,6 +98,8 @@ pub struct EguiPad {
 }
 
 impl EguiPad {
+    /// The plugin, to add with `ctx.add_plugin`. [`EguiPad::install`] does
+    /// both.
     pub fn new(config: PadConfig) -> Self {
         Self {
             injector: ActionInjector::new(config.injector.clone()),
@@ -171,7 +175,8 @@ impl EguiPad {
     ///   it last (e.g. the selected folder), else to the closest.
     ///
     /// The layout does not change: `add_contents` runs in `ui` itself.
-    /// Groups can be nested. `id_salt` must be unique among the groups of
+    /// Groups can be nested. A group holds the widgets of `ui`'s layer: a
+    /// window or popup shown inside `add_contents` is not part of it. `id_salt` must be unique among the groups of
     /// `ui`.
     ///
     /// ```no_run
@@ -196,21 +201,81 @@ impl EguiPad {
         add_contents: impl FnOnce(&mut Ui) -> R,
     ) -> R {
         let id = ui.scope_id().with(id_salt);
-        let layer = ui.layer_id();
-        let ctx = ui.ctx().clone();
-        let count = || ctx.viewport(|v| v.this_pass.widgets.get_layer(layer).count());
-        let start = count();
-        let inner = add_contents(ui);
-        let members: Vec<egui::Id> = ctx.viewport(|v| {
-            v.this_pass
-                .widgets
-                .get_layer(layer)
-                .skip(start)
-                .map(|w| w.id)
-                .collect()
-        });
-        Self::with(&ctx, |pad| pad.injector.add_group(id, members));
+        let (inner, members) = added_widgets(ui, add_contents);
+        Self::with(ui.ctx(), |pad| pad.injector.add_group(id, members));
         inner
+    }
+
+    /// Like [`EguiPad::group`], for a content area that answers to another
+    /// group, such as the messages beside a sidebar of folders: Back from
+    /// inside it, once there is nothing to close (editing, popups), moves
+    /// the focus to group `back_to`, on its widget that had the focus last
+    /// (the selected folder), instead of reaching the app. Back from there
+    /// reaches the app as usual. [`Action::CloseAll`] still goes straight
+    /// to the app.
+    ///
+    /// `back_to` is the `id_salt` of a group added in the same `ui`.
+    ///
+    /// ```no_run
+    /// # let ui: &mut egui::Ui = todo!();
+    /// ui.horizontal_top(|ui| {
+    ///     egui_pad::EguiPad::group(ui, "folders", |ui| {
+    ///         let _ = ui.button("Inbox");
+    ///     });
+    ///     egui_pad::EguiPad::group_with_back(ui, "messages", "folders", |ui| {
+    ///         let _ = ui.button("Hello");
+    ///     });
+    /// });
+    /// ```
+    pub fn group_with_back<R>(
+        ui: &mut Ui,
+        id_salt: impl std::hash::Hash + std::fmt::Debug,
+        back_to: impl std::hash::Hash + std::fmt::Debug,
+        add_contents: impl FnOnce(&mut Ui) -> R,
+    ) -> R {
+        let id = ui.scope_id().with(id_salt);
+        let back_to = ui.scope_id().with(back_to);
+        let (inner, members) = added_widgets(ui, add_contents);
+        Self::with(ui.ctx(), |pad| {
+            pad.injector.add_group_with_back(id, back_to, members);
+        });
+        inner
+    }
+
+    /// Shows one screen of the app (a page, a tab) in `ui`, for the focus
+    /// to find its way when the screen changes:
+    ///
+    /// - Its widgets get ids of their own, as with `ui.push_id(id_salt, …)`,
+    ///   so that no widget is taken for one of another screen.
+    /// - When the app switches to another screen, the focus goes to the
+    ///   widget that had it there last (back on a screen seen before), else
+    ///   to its first widget, instead of staying behind or landing outside
+    ///   the screen.
+    ///
+    /// Show one screen at a time in the same place, each with its own
+    /// `id_salt`:
+    ///
+    /// ```no_run
+    /// # let ui: &mut egui::Ui = todo!();
+    /// # #[derive(Debug, Hash, PartialEq)] enum Page { Settings, Library }
+    /// # let page = Page::Settings;
+    /// egui_pad::EguiPad::screen(ui, &page, |ui| match page {
+    ///     Page::Settings => { ui.button("Volume"); }
+    ///     Page::Library => { ui.button("Play"); }
+    /// });
+    /// ```
+    pub fn screen<R>(
+        ui: &mut Ui,
+        id_salt: impl std::hash::Hash + std::fmt::Debug,
+        add_contents: impl FnOnce(&mut Ui) -> R,
+    ) -> R {
+        let id = ui.scope_id().with(&id_salt);
+        ui.push_id(id_salt, |ui| {
+            let (inner, members) = added_widgets(ui, add_contents);
+            Self::with(ui.ctx(), |pad| pad.injector.add_screen(id, members));
+            inner
+        })
+        .inner
     }
 
     /// For custom widgets that use arrow keys (a knob turned with Left /
@@ -375,9 +440,11 @@ impl Plugin for EguiPad {
             &input.events,
             self.injector.is_editing_text(),
             &self.config.injector.keys,
+            self.config.injector.escape_hold.is_some(),
         );
         self.tracker.on_input(keys, keyboard, focused, &mut events);
-        let pushed = Intent::of_actions(&self.actions, false);
+        let intent_of = Intent::of_actions;
+        let pushed = intent_of(&self.actions, false);
         self.tracker
             .on_input(pushed, keyboard, focused, &mut events);
         #[cfg(feature = "gilrs")]
@@ -387,17 +454,19 @@ impl Plugin for EguiPad {
             // Not `self.gamepad()`: `self.actions` is borrowed alongside.
             let gamepad = self.gamepad.get_mut().unwrap_or_else(|e| e.into_inner());
             gamepad.poll(now, &mut self.actions);
-            let intent =
-                Intent::of_actions(&self.actions[from_gamepad..], gamepad.navigation_repeated());
+            let intent = intent_of(&self.actions[from_gamepad..], gamepad.navigation_repeated());
             let source = FeedbackSource::Gamepad;
             self.tracker.on_input(intent, source, focused, &mut events);
         }
         self.needs_followup_pass = self.injector.inject(ctx, input, &self.actions);
+        let escape = Intent::of_actions(self.injector.escape_actions(), false);
+        self.tracker
+            .on_input(escape, keyboard, focused, &mut events);
 
         // The app's actions give feedback once it handles them. A Back that
-        // does not reach it (it stopped editing, closed a popup) already
-        // had its effect.
-        let back_to_app = self.injector.back_pressed();
+        // already did something here (stopped editing, closed popups) gives
+        // it now, even when close-all also takes it on to the app.
+        let back_to_app = self.injector.back_pressed() && !self.injector.back_had_effect();
         let (unclaimed, now): (Vec<_>, Vec<_>) = events.into_iter().partition(|e| {
             e.feedback.is_for_app() && (e.feedback != Feedback::Back || back_to_app)
         });
@@ -441,6 +510,24 @@ impl Plugin for EguiPad {
     fn output_hook(&mut self, ctx: &Context, output: &mut FullOutput) {
         self.injector.end_pass(ctx, &mut output.platform_output);
     }
+}
+
+/// Runs `add_contents` in `ui`, with the ids of the widgets it added to
+/// `ui`'s layer.
+fn added_widgets<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> (R, Vec<egui::Id>) {
+    let layer = ui.layer_id();
+    let ctx = ui.ctx().clone();
+    let start = ctx.viewport(|v| v.this_pass.widgets.get_layer(layer).count());
+    let inner = add_contents(ui);
+    let members = ctx.viewport(|v| {
+        v.this_pass
+            .widgets
+            .get_layer(layer)
+            .skip(start)
+            .map(|w| w.id)
+            .collect()
+    });
+    (inner, members)
 }
 
 #[cfg(test)]
@@ -635,6 +722,92 @@ mod tests {
         assert_eq!(EguiPad::feedback(&ctx), feedback_of(Feedback::Back));
     }
 
+    #[test]
+    fn close_all_goes_straight_back_with_one_feedback() {
+        let ctx = Context::default();
+        EguiPad::install(&ctx, PadConfig::directional_first());
+        let mut text = String::new();
+        let mut field = |ctx: &Context, handle: bool| {
+            let mut handled = false;
+            run(ctx, |ui| {
+                ui.text_edit_singleline(&mut text);
+                handled = handle && EguiPad::handle(ui.ctx(), Action::Back);
+            });
+            handled
+        };
+        field(&ctx, false);
+        EguiPad::push_action(&ctx, Action::Activate);
+        field(&ctx, false);
+        assert!(EguiPad::is_editing_text(&ctx));
+        EguiPad::feedback(&ctx);
+
+        // Editing: stops it, and the app goes back too, in one press.
+        EguiPad::push_action(&ctx, Action::CloseAll);
+        assert!(field(&ctx, true), "the app sees Back");
+        assert!(!EguiPad::is_editing_text(&ctx));
+        assert_eq!(EguiPad::feedback(&ctx), feedback_of(Feedback::Back));
+        field(&ctx, false);
+        assert!(EguiPad::feedback(&ctx).is_empty(), "once");
+
+        // Nothing open: Back for the app, with feedback once it handles it.
+        EguiPad::push_action(&ctx, Action::CloseAll);
+        assert!(field(&ctx, true));
+        assert!(EguiPad::feedback(&ctx).is_empty());
+        field(&ctx, false);
+        assert_eq!(EguiPad::feedback(&ctx), feedback_of(Feedback::Back));
+    }
+
+    /// A tab button above screen `page`, 0 or 1, with two buttons each.
+    /// Returns the ids: tab, then the screen's buttons.
+    fn two_screens(ui: &mut Ui, page: usize) -> [Id; 3] {
+        let tab = ui.button("Next tab").id;
+        let [first, second] = EguiPad::screen(ui, page, |ui| {
+            [
+                ui.button(format!("{page} first")).id,
+                ui.button(format!("{page} second")).id,
+            ]
+        });
+        [tab, first, second]
+    }
+
+    #[test]
+    fn screens_remember_their_focus() {
+        let ctx = Context::default();
+        EguiPad::install(&ctx, PadConfig::directional_first());
+        let mut page = 0;
+        let pass = |action: Option<Action>, page: usize| {
+            if let Some(action) = action {
+                EguiPad::push_action(&ctx, action);
+            }
+            let mut ids = [Id::NULL; 3];
+            for _ in 0..3 {
+                run(&ctx, |ui| ids = two_screens(ui, page));
+            }
+            (ids, ctx.memory(|m| m.focused()))
+        };
+        use crate::Direction::Down;
+        let ([tab, ..], focused) = pass(None, page);
+        assert_eq!(focused, Some(tab));
+        pass(Some(Action::Navigate(Down)), page);
+        let ([_, _, zero_second], focused) = pass(Some(Action::Navigate(Down)), page);
+        assert_eq!(focused, Some(zero_second));
+
+        // A new screen: its first widget, not the tab above it.
+        page = 1;
+        let ([_, one_first, one_second], focused) = pass(None, page);
+        assert_eq!(focused, Some(one_first));
+        let (_, focused) = pass(Some(Action::Navigate(Down)), page);
+        assert_eq!(focused, Some(one_second));
+
+        // Back to a screen seen before: where the focus was.
+        page = 0;
+        let (_, focused) = pass(None, page);
+        assert_eq!(focused, Some(zero_second));
+        page = 1;
+        let (_, focused) = pass(None, page);
+        assert_eq!(focused, Some(one_second));
+    }
+
     /// A panel group holding two row groups, and a button below the panel.
     fn nested_groups(ui: &mut Ui) -> [Id; 5] {
         let mut ids = [Id::NULL; 5];
@@ -685,6 +858,56 @@ mod tests {
         // Back into the panel: its bottom group, where the focus was.
         assert_eq!(pass(press(Up)), Some(ids[2]));
         assert_eq!(pass(press(Up)), Some(ids[1]), "the top group remembers too");
+    }
+
+    /// A resizable side panel, a floating window, and the central area.
+    fn panel_and_window(ui: &mut Ui) -> [Id; 3] {
+        let mut ids = [Id::NULL; 3];
+        egui::Panel::left("side")
+            .resizable(true)
+            .show(ui, |ui| ids[0] = ui.button("In panel").id);
+        egui::Window::new("Window")
+            .default_pos([300.0, 20.0])
+            .show(ui.ctx(), |ui| ids[1] = ui.button("In window").id);
+        egui::CentralPanel::default().show(ui, |ui| ids[2] = ui.button("Central").id);
+        ids
+    }
+
+    #[test]
+    fn title_bars_and_panel_edges_are_skipped() {
+        let ctx = Context::default();
+        EguiPad::install(&ctx, PadConfig::directional_first());
+        let mut ids = [Id::NULL; 3];
+        run(&ctx, |ui| ids = panel_and_window(ui));
+        ctx.memory_mut(|m| m.request_focus(ids[0]));
+        let pass = |action: Action| {
+            EguiPad::push_action(&ctx, action);
+            for _ in 0..3 {
+                run(&ctx, |ui| {
+                    panel_and_window(ui);
+                });
+            }
+            ctx.memory(|m| m.focused())
+        };
+        use crate::Direction::Right;
+        // Not onto the panel's edge.
+        assert_eq!(pass(Action::Navigate(Right)), Some(ids[2]));
+        // Through the window with Next: never its title bar.
+        let mut seen = Vec::new();
+        for _ in 0..6 {
+            seen.push(pass(Action::Next));
+        }
+        // Buttons only (the window's collapse button is one too).
+        for id in &seen {
+            let widget = id.and_then(|id| ctx.viewport(|v| v.prev_pass.widgets.get(id).copied()));
+            assert!(
+                widget.is_some_and(
+                    |w| !crate::navigator::is_chrome(&ctx, &w) && !w.sense.senses_drag()
+                ),
+                "{seen:?}"
+            );
+        }
+        assert!(seen.contains(&Some(ids[1])), "{seen:?} {ids:?}");
     }
 
     #[cfg(feature = "serde")]

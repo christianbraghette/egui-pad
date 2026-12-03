@@ -16,11 +16,33 @@ pub(crate) struct Group {
     pub id: Id,
     /// The widgets added inside it in this pass.
     pub members: HashSet<Id>,
+    /// The group that Back from this one goes to (the sidebar of a
+    /// content area), if any.
+    pub back_to: Option<Id>,
 }
 
 /// Whether `layer` holds popups: combo boxes, menus, colour pickers.
 pub(crate) fn is_popup_layer(layer: LayerId) -> bool {
     layer.order == Order::Foreground
+}
+
+/// Whether `widget` is part of a container rather than a control: a
+/// window's title bar, or the edge of a resizable panel. egui lets them take
+/// the focus (for screen readers), but to arrow keys and gamepads they are
+/// dead ends.
+///
+/// The title bar is known by its id; the panel edge by its shape, a thin
+/// strip that senses clicks and drags.
+pub(crate) fn is_chrome(ctx: &Context, widget: &WidgetRect) -> bool {
+    if widget.id == widget.layer_id.id.with("__title_click") {
+        return true;
+    }
+    let thickness = 2.0 * ctx.global_style().interaction.resize_grab_radius_side + 1.0;
+    let size = widget.rect.size();
+    widget.sense.senses_click()
+        && widget.sense.senses_drag()
+        && size.min_elem() <= thickness
+        && size.max_elem() > 4.0 * thickness
 }
 
 /// A widget that can take the focus, in global coordinates.
@@ -76,6 +98,7 @@ pub(crate) fn find_target(
                 && w.sense.is_focusable()
                 && w.enabled
                 && w.visible
+                && !is_chrome(ctx, w)
                 && ctx.memory(|m| m.allows_interaction(w.layer_id))
         })
         .map(|w| Candidate {
@@ -212,6 +235,38 @@ fn enter(
     in_direction_from(from)
         .or_else(|| in_direction_from(start))
         .or_else(|| first_in_reading_order(members.into_iter()))
+}
+
+/// The first of `members`, in reading order, that can take the focus, among
+/// the widgets of the last pass (for the start of a pass).
+pub(crate) fn first_widget(ctx: &Context, members: &HashSet<Id>) -> Option<Id> {
+    let candidates: Vec<Candidate> = ctx
+        .viewport(|viewport| {
+            viewport
+                .prev_pass
+                .widgets
+                .layers()
+                .flat_map(|(_, widgets)| widgets.iter().copied())
+                .filter(|w| members.contains(&w.id))
+                .collect::<Vec<_>>()
+        })
+        .into_iter()
+        .filter(|w| {
+            w.sense.is_focusable()
+                && w.enabled
+                && w.visible
+                && !is_chrome(ctx, w)
+                && ctx.memory(|m| m.allows_interaction(w.layer_id))
+        })
+        .map(|w| Candidate {
+            id: w.id,
+            layer: w.layer_id,
+            rect: ctx
+                .layer_transform_to_global(w.layer_id)
+                .map_or(w.rect, |transform| transform * w.rect),
+        })
+        .collect();
+    first_in_reading_order(candidates.iter())
 }
 
 fn first_in_reading_order<'a>(candidates: impl Iterator<Item = &'a Candidate>) -> Option<Id> {

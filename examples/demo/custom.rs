@@ -82,10 +82,10 @@ impl Custom {
         Self::section(
             ui,
             "Sidebar and content",
-            "Folders and messages are focus groups (EguiPad::group): the arrows move \n             through each, and between them as blocks.",
+            "Folders and messages are focus groups (EguiPad::group): the arrows move through each, and between them as blocks. B in the messages goes back to the folder.",
         );
         // Two focus groups: the arrows move through each, and between them
-        // as blocks.
+        // as blocks. The messages answer to the folders: Back goes there.
         ui.horizontal_top(|ui| {
             EguiPad::group(ui, "folders", |ui| {
                 ui.vertical(|ui| {
@@ -96,7 +96,7 @@ impl Custom {
                 });
             });
             ui.separator();
-            EguiPad::group(ui, "messages", |ui| {
+            EguiPad::group_with_back(ui, "messages", "folders", |ui| {
                 ui.vertical(|ui| {
                     for i in 0..3 {
                         let text = format!("{} message {}", FOLDERS[self.folder], i + 1);
@@ -262,9 +262,9 @@ mod tests {
     use egui_pad::Direction::{Down, Left, Right, Up};
 
     #[test]
-    fn custom_widgets_keep_their_arrows() {
+    fn direct_custom_widgets_keep_their_arrows() {
         let mut custom = Custom::default();
-        let mut screen = Harness::new(|ui| custom.ui(ui));
+        let mut screen = Harness::with_config(crate::harness::direct(), |ui| custom.ui(ui));
         screen.focus("Volume");
         assert_eq!(screen.after(&[Right, Right]).as_deref(), Some("Volume"));
         screen.focus("Rating");
@@ -331,6 +331,31 @@ mod tests {
         // And from the next section, Up enters the sidebar where it was.
         screen.focus("North");
         assert_eq!(screen.after(&[Up]).as_deref(), Some("Archive"));
+    }
+
+    #[test]
+    fn back_from_the_messages_goes_to_the_folder() {
+        use egui_pad::Action;
+        let mut custom = Custom::default();
+        let mut screen = Harness::new(|ui| custom.ui(ui));
+        screen.focus("Starred");
+        screen.push(Action::Activate);
+        // Beside Starred, the tall second message.
+        assert_eq!(screen.after(&[Right]).as_deref(), Some("Starred message 2"));
+        assert_eq!(screen.after(&[Down]).as_deref(), Some("Starred message 3"));
+        screen.push(Action::Back);
+        assert_eq!(screen.focused().as_deref(), Some("Starred"));
+        assert!(!screen.back_pressed(), "not the app's");
+        // Right goes back to the message it left.
+        assert_eq!(screen.after(&[Right]).as_deref(), Some("Starred message 3"));
+        screen.push(Action::Back);
+        screen.push(Action::Back);
+        assert!(screen.back_pressed(), "from the folders, the app's");
+
+        // X still goes straight to the app.
+        assert_eq!(screen.after(&[Right]).as_deref(), Some("Starred message 3"));
+        screen.push(Action::CloseAll);
+        assert!(screen.back_pressed());
     }
 
     #[test]

@@ -13,9 +13,10 @@
 //!   disabled widgets, stopping at its end); up and down go to the next
 //!   row, preferring the widget in line. egui's own search, which picks the
 //!   closest widget in a 90° cone, often jumps between rows. Focus groups
-//!   ([`EguiPad::group`]) let areas such as a sidebar move as one block, and
-//!   custom widgets that use arrows say so with
-//!   [`EguiPad::set_focus_lock_filter`].
+//!   ([`EguiPad::group`]) let areas such as a sidebar move as one block,
+//!   and Back from a content area can go to its sidebar
+//!   ([`EguiPad::group_with_back`]). Custom widgets that use arrows say so
+//!   with [`EguiPad::set_focus_lock_filter`].
 //! - **Gamepad input** through [gilrs](https://docs.rs/gilrs): D-pad and left
 //!   stick to move (with auto-repeat), A to activate, B to go back, LB / RB
 //!   for previous / next, right stick to scroll. Optional haptic feedback
@@ -23,12 +24,21 @@
 //!   activated.
 //! - **Focus that is never lost**: it can be there from the first frame
 //!   ([`FocusPolicy::Always`]); it comes back to where it was after a dialog
-//!   closes or a screen changes; it moves into modal dialogs and stays there.
+//!   closes; switching screens ([`EguiPad::screen`]) it goes to where it was
+//!   on that screen; it moves into modal dialogs and stays there.
 //! - **Text fields that work like on a TV**: focusing a field does not edit
 //!   it, so the arrows keep moving the focus. Activate (or typing) starts
 //!   editing; Back stops it.
-//! - **Popups**: arrows go into an open combo box, menu or colour picker,
-//!   and Back closes it, giving the focus back to the widget that opened it.
+//! - **Popups**: arrows go into an open combo box, menu or colour picker.
+//!   Back closes the innermost one (a submenu before its menu), giving the
+//!   focus back to the widget that opened it. [`Action::CloseAll`] stops
+//!   editing, closes them all and goes back in the app in one press, and
+//!   [`Action::ContextMenu`] opens the focused widget's context menu.
+//! - **Sliders** work like text fields: Activate starts adjusting them
+//!   ([`SliderMode::Activate`]), or, with [`SliderMode::Direct`], the
+//!   arrows along them move them at once.
+//! - **Tooltips** of the focused widget show as if the mouse rested on it
+//!   ([`InjectorConfig::tooltip_on_focus`]).
 //! - **Scrolling that follows the focus** inside [`egui::ScrollArea`]s.
 //! - **Feedback events** ([`EguiPad::feedback`]): what keyboard and gamepad
 //!   input did (the focus moved, a widget was activated, Back), for the
@@ -62,10 +72,12 @@
 //! | [`Action::Navigate`] | D-pad, left stick | arrows |
 //! | [`Action::Next`] / [`Action::Previous`] | RB / LB | Tab / Shift+Tab |
 //! | [`Action::Activate`] | A (South) | Enter, Space |
-//! | [`Action::Back`] | B (East) | Escape (only to stop editing a field) |
+//! | [`Action::Back`] | B (East) | Escape |
+//! | [`Action::CloseAll`] | X (West) | Shift + Escape (on the web also Escape held) |
+//! | [`Action::ContextMenu`] | Y (North) | Shift + F10 |
 //! | [`Action::Scroll`] | right stick | Alt + Up / Down, Alt + Shift + Left / Right |
-//! | [`Action::Menu`] | Start | — |
-//! | [`Action::View`] | Select (View) | — |
+//! | [`Action::Menu`] | Start | Alt + M |
+//! | [`Action::View`] | Select (View) | Alt + V |
 //! | [`Action::PreviousTab`] / [`Action::NextTab`] | LT / RT | Alt + Left / Right |
 //!
 //! Back, Menu, View and the tab actions are left to the application, which
@@ -109,12 +121,14 @@
 //!
 //! - Focus restoration recognises widgets by their [`egui::Id`]. Automatic
 //!   ids depend on a widget's position in the UI, so two different screens
-//!   can reuse them: give each screen its own scope with
-//!   [`egui::Ui::push_id`] for exact restoration.
+//!   can reuse them: show each screen with [`EguiPad::screen`], which gives
+//!   it ids of its own.
 //! - Whether the operating system shows its on-screen keyboard is up to the
 //!   operating system; on desktop it usually does not.
 //! - Android and iOS are out of scope. On the web, gamepads work (through
 //!   the browser's Gamepad API) but vibration does not.
+
+#![warn(missing_docs)]
 
 mod action;
 mod repeat;
@@ -144,7 +158,7 @@ mod navigator;
 mod spatial;
 #[cfg(feature = "egui")]
 pub use egui_adapter::{
-    ActionInjector, FocusPolicy, InjectorConfig, InputModality, KeyBinding, KeyMap,
+    ActionInjector, FocusPolicy, InjectorConfig, InputModality, KeyBinding, KeyMap, SliderMode,
 };
 
 #[cfg(feature = "egui")]

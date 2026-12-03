@@ -31,6 +31,7 @@ pub struct DirectionalRepeat {
 }
 
 impl DirectionalRepeat {
+    /// A repeat with nothing held.
     pub fn new(config: RepeatConfig) -> Self {
         Self {
             config,
@@ -39,6 +40,7 @@ impl DirectionalRepeat {
         }
     }
 
+    /// Its configuration.
     pub fn config(&self) -> &RepeatConfig {
         &self.config
     }

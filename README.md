@@ -13,26 +13,37 @@ couch-friendly, TV-style UI.
 
 - **Gamepad support** through [gilrs](https://gitlab.com/gilrs-project/gilrs):
   D-pad and left stick to move (with auto-repeat while held), A to activate,
-  B to go back, LB / RB for previous / next, right stick to scroll.
-  Buttons can be remapped at runtime, and optional haptic feedback makes the
+  B to go back, X to go back all the way, Y for the context menu, LB / RB
+  for previous / next, right stick to scroll. Every button also has a
+  keyboard key (Escape is B). Buttons can be remapped at runtime, and optional haptic feedback makes the
   gamepad vibrate when the focus moves or a widget is activated.
 - **Arrow navigation like on a TV**: egui-pad moves the focus itself.
   Left and right stay on the row, skip disabled widgets and stop at its end;
   up and down go to the next row, to the widget in line when there is one.
   (egui's own search picks the closest widget in a 90° cone, and often
-  jumps between rows.)
+  jumps between rows.) Focus groups make areas such as a sidebar move as
+  one block, and Back from the content can return to the sidebar.
 - **Focus that is never lost**
   - Optionally focused from the very first frame, for keyboard- and
     gamepad-first UIs.
   - The first arrow press focuses a widget instead of being ignored.
-  - After a dialog closes or a screen changes, the focus returns to where it
-    was.
+  - After a dialog closes, the focus returns to where it was; switching
+    screens, to where it was on that screen.
   - Modal dialogs pull the focus in and keep it there.
 - **Text fields that work like on a TV**: focusing a field does not start
   editing it, so the arrows keep moving the focus. Activate starts editing,
   Back stops it.
-- **Popups**: the arrows go into an open combo box, menu or colour picker,
-  and Back closes it, giving the focus back to the widget that opened it.
+- **Sliders that work like on a TV** too: the arrows pass over them until
+  Activate starts adjusting.
+- **Popups**: the arrows go into an open combo box, menu or colour picker.
+  Back closes the innermost one (a submenu before its menu), giving the
+  focus back to the widget that opened it, and a further Back reaches the
+  app (the previous screen). X does it all at once: closes every popup and
+  goes straight back. Y opens the focused widget's context menu.
+- **Window title bars and panel edges are skipped**: the arrows and Tab only
+  stop on controls.
+- **Tooltips for the focused widget**, as if the mouse rested on it
+  (`config.injector.tooltip_on_focus`, on by default).
 - **Scrolling that follows the focus** inside scroll areas.
 - **Feedback events** for sounds: the focus moved, a widget was activated,
   Back… reported from what actually happened, for keyboard and gamepad.
@@ -103,22 +114,42 @@ EguiPad::install(&cc.egui_ctx, PadConfig::directional_first());
 | Next     | RB                     | Tab               |
 | Previous | LB                     | Shift+Tab         |
 | Activate | A                      | Enter, Space      |
-| Back     | B                      | Escape stops editing a text field* |
+| Back     | B                      | Escape            |
+| Back all the way | X              | Shift+Escape*     |
+| Context menu | Y                  | Shift+F10         |
 | Scroll   | Right stick            | Alt+Up / Alt+Down; Alt+Shift+Left / Right sideways |
-| Menu     | Start                  | (none)            |
-| View     | Select (View)          | (none)            |
+| Menu     | Start                  | Alt+M             |
+| View     | Select (View)          | Alt+V             |
 | Previous / next tab | LT / RT     | Alt+Left / Alt+Right |
 
-*Back first stops editing a text field, then closes open popups; only
-otherwise does it reach the app.
+1. it stops editing a text field (or adjusting a slider, see `SliderMode`);
+2. it closes the innermost open popup: a submenu before its menu, giving
+   the focus back to the item that opened it;
+3. in a content area that answers to a sidebar, it goes to the sidebar
+   (see Focus groups);
+4. only then does it reach the app.
+
+X does all of that in one press: it stops editing, closes every popup and
+reaches the app, straight to the previous screen.
 
 Back, Menu, View and the tab actions are left to the app: handle them with
-`EguiPad::handle`.
+`EguiPad::handle`. Escape becomes Back and no longer reaches egui (where it
+would drop the focus), so close a dialog on Back rather than with
+`egui::Modal`'s `should_close`.
 
 Keyboard shortcuts live in `config.injector.keys` (`KeyMap`), where any
-action can be bound to a key and modifiers, e.g. Menu to F1. They do
-nothing while a text field is being edited, where Alt or Ctrl + arrows move
-the cursor by word, and holding one repeats only scrolling. Alt rather than
+action can be bound to a key and modifiers, e.g. Menu to F2. While a text
+field is being edited only Escape and Shift + Escape work: the other keys
+belong to the text, where Alt or Ctrl + arrows move the cursor by word.
+Holding a shortcut repeats only scrolling.
+
+*On the web, browsers based on Chromium (Chrome, Edge…) keep
+Shift + Escape for their task manager on Windows and Linux. There, holding
+Escape for half a second does X too, and a short press is Back, sent when
+Escape is released: `config.injector.escape_hold`, on by default on the
+web only. It can be turned on elsewhere, or off.
+
+Alt rather than
 Ctrl: Ctrl + arrows are taken by macOS (Spaces, Mission Control), and
 Ctrl + Alt + arrows by many Linux desktops (workspaces) and by AltGr on
 Windows.
@@ -153,8 +184,13 @@ if response.has_focus() {
 }
 ```
 
-egui's own sliders and text fields need nothing. A widget that consumes
-the keys it uses (`count_and_consume_key`) needs nothing either.
+egui's own sliders and text fields need nothing. A slider (or a custom
+widget like the knob above) works like a text field: the arrows pass over
+it like any widget, until Activate starts adjusting it; Activate, Back or
+Escape stop. With `config.injector.slider_mode = SliderMode::Direct` the
+arrows along it move it at once instead, and the others move the focus
+away. A widget that consumes the keys it uses (`count_and_consume_key`)
+needs nothing either.
 
 ### Focus groups
 
@@ -174,6 +210,40 @@ leave it as one block: Left from any message reaches the folders, and Down
 from the last folder goes below the sidebar, not to the messages beside
 it. Entering a group gives the focus back to the widget in it that had it
 last. Groups do not change the layout, and can be nested.
+
+A content area can answer to another group, as the messages answer to the
+folders:
+
+```rust
+ui.horizontal_top(|ui| {
+    EguiPad::group(ui, "folders", |ui| folders(ui));
+    EguiPad::group_with_back(ui, "messages", "folders", |ui| messages(ui));
+});
+```
+
+Back from a message, with nothing to close (editing, popups), moves the
+focus to the folders, on the one that had it last (the selected folder),
+and the app does not see it. Back from the folders reaches the app as
+usual; X still goes straight to the app.
+
+### Screens
+
+An app with several screens (pages, tabs) shows each one with
+`EguiPad::screen`:
+
+```rust
+EguiPad::screen(ui, self.page, |ui| match self.page {
+    Page::Settings => settings(ui),
+    Page::Library => library(ui),
+});
+```
+
+When the app switches screen, the focus goes to the widget that had it on
+the new screen, or to its first widget on a screen not seen yet, instead
+of staying behind or landing outside the screen (on a tab bar above it).
+Each screen also gets ids of its own, as with `ui.push_id`: without that,
+egui's automatic ids depend only on a widget's position, and a widget of
+one screen can be taken for the one in the same place on another.
 
 ## Text fields
 
@@ -290,8 +360,8 @@ for event in EguiPad::feedback(ui.ctx()) {
 |---|---|
 | `Moved` | The focus moved: arrows, Tab, D-pad, left stick, LB / RB |
 | `Repeated` | The focus moved again while a direction is held down |
-| `Activated` | A focused widget was activated: Enter, Space, A |
-| `Back` | B, or Escape |
+| `Activated` | A focused widget was activated (Enter, Space, A), or its context menu opened (Y, Shift+F10) |
+| `Back` | B, Escape or X (once per press) |
 | `Menu`, `View` | Start, Select |
 | `PreviousTab`, `NextTab` | LT / RT, or Alt+Left / Alt+Right |
 
@@ -334,10 +404,14 @@ key bindings or a network remote.
 
 ## Limitations
 
-- Focus restoration recognises widgets by their `egui::Id`. Automatic ids
-  depend on a widget's position in the UI, so two different screens can end
-  up sharing ids. Wrap each screen in `ui.push_id("screen name", …)` for
-  exact restoration.
+- Focus groups work within one layer: a window or popup opened inside a
+  group's closure is not part of the group.
+- Tooltips on focus work by putting egui's pointer on the focused widget,
+  which therefore also looks hovered. The real cursor keeps its place and
+  shape, and moving the mouse hands the hover back to it.
+- Focus restoration recognises widgets by their `egui::Id`. Show the
+  screens of an app with `EguiPad::screen`, which gives each one ids of
+  its own.
 - Android and iOS are out of scope. Android already handles focus natively,
   and egui is still weak on both.
 - Tested automatically with egui running headless. Real-controller testing on
@@ -350,7 +424,7 @@ cargo run --example demo                    # focus from the start
 cargo run --example demo -- --pointer-first # focus on first arrow press
 ```
 
-The demo has four screens, switched with LT / RT, Alt + Left / Right or the
+The demo has five screens, switched with LT / RT, Alt + Left / Right or the
 tab bar:
 
 - **Settings**: a small settings page with a modal dialog.
@@ -364,7 +438,7 @@ tab bar:
   Left / Right), wrapped tiles, a sidebar with content, masonry columns,
   and right-to-left and centred layouts.
 - **Library**: a long scrolling list.
-- **Controls**: button remapping, haptic feedback and sounds.
+- **Controls**: button remapping, haptic feedback, sounds and the slider mode.
 
 Start opens a menu and Select a guide to the controls. Haptic feedback is
 on in the demo, and every feedback event plays a short synthesized tone
@@ -384,7 +458,9 @@ cargo test --all-features
 cargo clippy --all-targets --all-features
 ```
 
-The design notes and roadmap (in Italian) are in [docs/PLAN.md](docs/PLAN.md).
+How the library is built, and where to change what, is in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); design decisions and next
+steps are in [CLAUDE.md](CLAUDE.md).
 
 ## License
 

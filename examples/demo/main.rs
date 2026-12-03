@@ -23,7 +23,9 @@ mod sounds;
 mod widgets;
 
 use eframe::egui;
-use egui_pad::{Action, ButtonMap, EguiPad, FeedbackEvent, InputModality, PadConfig, Rumble};
+use egui_pad::{
+    Action, ButtonMap, EguiPad, FeedbackEvent, InputModality, PadConfig, Rumble, SliderMode,
+};
 
 fn config(pointer_first: bool) -> PadConfig {
     let mut config = if pointer_first {
@@ -240,15 +242,15 @@ impl eframe::App for Demo {
         if self.show_help {
             egui::Panel::top("help").show(ui, |ui| {
                 ui.label(
-                    "D-pad / stick: move · A: press · B: back · LB / RB: previous / next ·                      LT / RT: switch tab · Start: menu · Select: this guide.                      Keyboard: Alt + Left / Right switch tab, Alt + Up / Down scroll",
+                    "D-pad / stick: move · A: press · B: back · LB / RB: previous / next ·                      LT / RT: switch tab · Start: menu · Select: this guide.                      Keyboard: Esc back, Shift + Esc back all the way, Alt + M menu, Alt + V this guide, Alt + Left / Right switch tab, Alt + Up / Down scroll",
                 );
             });
         }
 
-        // Each screen gets its own id scope, so that the focus can return to
-        // the exact widget it left when coming back to a screen.
+        // Switching screens, the focus goes to the widget it had on the new
+        // one, or to its first widget.
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.push_id(self.screen, |ui| match self.screen {
+            EguiPad::screen(ui, self.screen, |ui| match self.screen {
                 Screen::Main => self.main_screen(ui),
                 Screen::Widgets => self.widgets.ui(ui),
                 Screen::Custom => self.custom.ui(ui),
@@ -285,7 +287,8 @@ impl Demo {
             ui.text_edit_singleline(&mut self.player_name);
         });
         ui.add(egui::Slider::new(&mut self.volume, 0.0..=100.0).text("Volume"));
-        ui.checkbox(&mut self.subtitles, "Subtitles");
+        ui.checkbox(&mut self.subtitles, "Subtitles")
+            .on_hover_text("Show subtitles in videos");
 
         ui.horizontal(|ui| {
             for (i, label) in ["Low", "Medium", "High"].into_iter().enumerate() {
@@ -424,6 +427,19 @@ impl Demo {
             EguiPad::set_config(&ctx, config);
         }
         ui.checkbox(&mut self.sounds.enabled, "Sounds");
+        let mut wait = config.injector.slider_mode == SliderMode::Activate;
+        if ui
+            .checkbox(&mut wait, "Sliders wait for Activate")
+            .changed()
+        {
+            let mut config = config.clone();
+            config.injector.slider_mode = if wait {
+                SliderMode::Activate
+            } else {
+                SliderMode::Direct
+            };
+            EguiPad::set_config(&ctx, config);
+        }
         if ui.button("Test vibration").clicked() {
             self.vibration = Some(if EguiPad::rumble(&ctx, Rumble::default()) {
                 "Vibrating."
