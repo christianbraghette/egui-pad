@@ -9,6 +9,8 @@ readme = "README.md"
 documentation = "https://docs.rs/egui-pad"
 repository = "https://github.com/christianbraghette/egui-pad"
 homepage = "https://github.com/christianbraghette/egui-pad"
+# Only for developing egui-pad: not needed to use it.
+exclude = ["CLAUDE.md", "web/"]
 license = "MIT OR Apache-2.0"
 keywords = ["egui", "gamepad", "focus", "navigation", "gui"]
 categories = ["gui", "game-development"]

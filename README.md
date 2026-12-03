@@ -54,8 +54,12 @@ couch-friendly, TV-style UI.
 
 ```toml
 [dependencies]
-egui-pad = { path = "…" } # not published yet
+egui-pad = "0.1"
 ```
+
+| egui-pad | egui |
+|----------|------|
+| 0.1      | 0.38 |
 
 Install the plugin once, for example in your eframe app creator:
 
