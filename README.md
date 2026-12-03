@@ -16,6 +16,11 @@ couch-friendly, TV-style UI.
   B to go back, LB / RB for previous / next, right stick to scroll.
   Buttons can be remapped at runtime, and optional haptic feedback makes the
   gamepad vibrate when the focus moves or a widget is activated.
+- **Arrow navigation like on a TV**: egui-pad moves the focus itself.
+  Left and right stay on the row, skip disabled widgets and stop at its end;
+  up and down go to the next row, to the widget in line when there is one.
+  (egui's own search picks the closest widget in a 90° cone, and often
+  jumps between rows.)
 - **Focus that is never lost**
   - Optionally focused from the very first frame, for keyboard- and
     gamepad-first UIs.
@@ -26,6 +31,8 @@ couch-friendly, TV-style UI.
 - **Text fields that work like on a TV**: focusing a field does not start
   editing it, so the arrows keep moving the focus. Activate starts editing,
   Back stops it.
+- **Popups**: the arrows go into an open combo box, menu or colour picker,
+  and Back closes it, giving the focus back to the widget that opened it.
 - **Scrolling that follows the focus** inside scroll areas.
 - **Feedback events** for sounds: the focus moved, a widget was activated,
   Back… reported from what actually happened, for keyboard and gamepad.
@@ -60,20 +67,26 @@ macroquad…), not only eframe.
 
 The only gamepad-related questions your UI code may want to ask are about
 the buttons whose meaning depends on the app: Back, Menu (Start), View
-(Select) and the tab buttons (LT / RT). egui-pad reports them and gives them
-no behaviour of its own:
+(Select) and the tab buttons (LT / RT). egui-pad gives them no behaviour of
+its own: the app handles them with `EguiPad::handle`, which returns `true`
+once when the action was pressed:
 
 ```rust
-if EguiPad::back_pressed(ui.ctx()) {
+if self.screen != Screen::Main && EguiPad::handle(ui.ctx(), Action::Back) {
     self.screen = Screen::Main;
 }
-if EguiPad::pressed(ui.ctx(), Action::Menu) {
+if EguiPad::handle(ui.ctx(), Action::Menu) {
     self.menu_open = !self.menu_open;
 }
-if EguiPad::pressed(ui.ctx(), Action::NextTab) {
+if EguiPad::handle(ui.ctx(), Action::NextTab) {
     self.tab = (self.tab + 1) % TABS;
 }
 ```
+
+Handling an action also gives its feedback (sound event, vibration), as
+egui-pad does for its own actions when they have an effect. So call
+`handle` only where the action does something: above, Back on the main
+screen gives no feedback.
 
 For a UI meant mainly for keyboard or gamepad, start with a widget already
 focused:
@@ -90,14 +103,17 @@ EguiPad::install(&cc.egui_ctx, PadConfig::directional_first());
 | Next     | RB                     | Tab               |
 | Previous | LB                     | Shift+Tab         |
 | Activate | A                      | Enter, Space      |
-| Back     | B                      | Escape stops editing a text field |
+| Back     | B                      | Escape stops editing a text field* |
 | Scroll   | Right stick            | Alt+Up / Alt+Down; Alt+Shift+Left / Right sideways |
 | Menu     | Start                  | (none)            |
 | View     | Select (View)          | (none)            |
 | Previous / next tab | LT / RT     | Alt+Left / Alt+Right |
 
-Back, Menu, View and the tab actions are left to the app: read them with
-`EguiPad::back_pressed` and `EguiPad::pressed`.
+*Back first stops editing a text field, then closes open popups; only
+otherwise does it reach the app.
+
+Back, Menu, View and the tab actions are left to the app: handle them with
+`EguiPad::handle`.
 
 Keyboard shortcuts live in `config.injector.keys` (`KeyMap`), where any
 action can be bound to a key and modifiers, e.g. Menu to F1. They do
@@ -179,6 +195,8 @@ It follows what happens, not which button was pressed:
 | The focus moved again while a direction is held | 1 step |
 | A focused widget was activated | 3 steps |
 | Back | 2 steps |
+| Menu (Start), View (Select) | 2 steps each |
+| Previous / next tab (LT / RT) | 2 steps |
 
 A step is 50 ms (`Rumble::STEP`), on the weak motor at 70%. Pressing a
 direction at the edge of the UI, where the focus cannot move, does not
@@ -215,6 +233,8 @@ for event in EguiPad::feedback(ui.ctx()) {
         Feedback::Moved | Feedback::Repeated => sounds.play("tick"),
         Feedback::Activated => sounds.play("select"),
         Feedback::Back => sounds.play("back"),
+        Feedback::Menu | Feedback::View => sounds.play("open"),
+        Feedback::PreviousTab | Feedback::NextTab => sounds.play("swipe"),
     }
 }
 ```
@@ -225,10 +245,14 @@ for event in EguiPad::feedback(ui.ctx()) {
 | `Repeated` | The focus moved again while a direction is held down |
 | `Activated` | A focused widget was activated: Enter, Space, A |
 | `Back` | B, or Escape |
+| `Menu`, `View` | Start, Select |
+| `PreviousTab`, `NextTab` | LT / RT, or Alt+Left / Alt+Right |
 
 Like haptic feedback, events follow what happened: a direction pressed at
 the edge of the UI reports nothing, and so does Enter or Space while typing
-in a text field. A move is reported one pass after the key press, once egui
+in a text field. Menu, View, the tabs and a Back that reaches the app,
+whose effect is up to it, are reported once the app handles them with
+`EguiPad::handle`, at the next pass; unhandled, they report nothing. A move is reported one pass after the key press, once egui
 has applied it. Each event says whether it came from the gamepad or the
 keyboard; mouse and touch report nothing.
 
@@ -290,11 +314,15 @@ tab bar:
   a horizontally scrolling strip, collapsing sections, a disabled section
   and a floating window.
 - **Library**: a long scrolling list.
-- **Controls**: button remapping and haptic feedback.
+- **Controls**: button remapping, haptic feedback and sounds.
 
 Start opens a menu and Select a guide to the controls. Haptic feedback is
-on in the demo. Its tests, run by `cargo test`, walk the Widgets screen
-with Next and with Down, checking that nothing traps the focus. None of
+on in the demo, and every feedback event plays a short synthesized tone
+(`examples/demo/sounds.rs`: rodio on the desktop, Web Audio in the browser),
+to show how an app can use them. Its tests, run by `cargo test`, check
+where the arrows move the focus on the Settings and Widgets screens and
+walk the Widgets screen with Next and with the arrows, checking that
+nothing traps the focus. None of
 its UI code is gamepad-specific.
 
 It also runs in the browser: see [web/README.md](web/README.md).

@@ -27,8 +27,44 @@ pub enum Feedback {
     /// A focused widget was activated: clicked, or a text field started or
     /// stopped editing.
     Activated,
-    /// Back (B, or Escape on the keyboard).
+    /// Back (B, or Escape on the keyboard): it stopped editing a text field
+    /// or closed a popup, or the app handled it.
     Back,
+    /// [`crate::Action::Menu`] (Start), handled by the app. Like the
+    /// actions below (and Back when it reaches the app), reported only once
+    /// the app handles it with [`crate::EguiPad::handle`].
+    Menu,
+    /// [`crate::Action::View`] (Select).
+    View,
+    /// [`crate::Action::PreviousTab`] (LT, or Alt + Left).
+    PreviousTab,
+    /// [`crate::Action::NextTab`] (RT, or Alt + Right).
+    NextTab,
+}
+
+impl Feedback {
+    /// The feedback of an action the app handles (see
+    /// [`crate::Action::is_handled_by_app`]).
+    pub fn of_app_action(action: crate::Action) -> Option<Self> {
+        use crate::Action;
+        match action {
+            Action::Back => Some(Self::Back),
+            Action::Menu => Some(Self::Menu),
+            Action::View => Some(Self::View),
+            Action::PreviousTab => Some(Self::PreviousTab),
+            Action::NextTab => Some(Self::NextTab),
+            _ => None,
+        }
+    }
+
+    /// Whether this is the feedback of an action the app handles: reported
+    /// only once the app handles it (see [`crate::EguiPad::handle`]).
+    pub fn is_for_app(self) -> bool {
+        matches!(
+            self,
+            Self::Back | Self::Menu | Self::View | Self::PreviousTab | Self::NextTab
+        )
+    }
 }
 
 /// Where the input behind a [`FeedbackEvent`] came from.
@@ -65,6 +101,10 @@ pub struct FeedbackConfig {
     pub repeated: bool,
     pub activated: bool,
     pub back: bool,
+    pub menu: bool,
+    pub view: bool,
+    /// Both [`Feedback::PreviousTab`] and [`Feedback::NextTab`].
+    pub tabs: bool,
     /// Vibration of the gamepad for the same events, coming from the
     /// gamepad. Off by default.
     #[cfg(feature = "gilrs")]
@@ -81,6 +121,9 @@ impl Default for FeedbackConfig {
             repeated: true,
             activated: true,
             back: true,
+            menu: true,
+            view: true,
+            tabs: true,
             #[cfg(feature = "gilrs")]
             haptics: Haptics::default(),
         }
@@ -99,6 +142,9 @@ impl FeedbackConfig {
             Feedback::Repeated => self.repeated,
             Feedback::Activated => self.activated,
             Feedback::Back => self.back,
+            Feedback::Menu => self.menu,
+            Feedback::View => self.view,
+            Feedback::PreviousTab | Feedback::NextTab => self.tabs,
         };
         self.enabled && source && kind
     }
@@ -132,6 +178,14 @@ mod tests {
             ..all.clone()
         };
         assert!(!no_moves.allows(&pad_move) && no_moves.allows(&key_back));
+
+        let no_tabs = FeedbackConfig {
+            tabs: false,
+            ..all.clone()
+        };
+        assert!(!no_tabs.allows(&event(Feedback::NextTab, PAD)));
+        assert!(!no_tabs.allows(&event(Feedback::PreviousTab, PAD)));
+        assert!(no_tabs.allows(&event(Feedback::Menu, PAD)));
 
         let off = FeedbackConfig {
             enabled: false,

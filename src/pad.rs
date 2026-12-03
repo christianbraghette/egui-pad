@@ -5,7 +5,7 @@ use egui::{Context, FullOutput, RawInput, Ui, plugin::Plugin};
 
 use crate::{
     Action, ActionInjector, FocusPolicy, InjectorConfig, InputModality,
-    feedback::{FeedbackConfig, FeedbackEvent, FeedbackSource, FeedbackTracker, Intent},
+    feedback::{Feedback, FeedbackConfig, FeedbackEvent, FeedbackSource, FeedbackTracker, Intent},
 };
 #[cfg(feature = "gilrs")]
 use crate::{GamepadConfig, GamepadInput, Rumble, gilrs::Button};
@@ -66,7 +66,7 @@ impl PadConfig {
 /// egui_pad::EguiPad::install(&ctx, egui_pad::PadConfig::default());
 ///
 /// // Later, inside the UI code:
-/// if egui_pad::EguiPad::back_pressed(&ctx) {
+/// if egui_pad::EguiPad::handle(&ctx, egui_pad::Action::Back) {
 ///     // close the current screen
 /// }
 /// ```
@@ -86,6 +86,13 @@ pub struct EguiPad {
     tracker: FeedbackTracker,
     /// The feedback events of the current pass, as reported to the app.
     feedback: Vec<FeedbackEvent>,
+    /// The feedback of the app actions of the current pass, waiting for the
+    /// app to handle them.
+    unclaimed: Vec<FeedbackEvent>,
+    /// The app actions of the current pass the app has handled.
+    handled: Vec<Action>,
+    /// The feedback of the handled actions, reported at the next pass.
+    claimed: Vec<FeedbackEvent>,
 }
 
 impl EguiPad {
@@ -100,6 +107,9 @@ impl EguiPad {
             needs_followup_pass: false,
             tracker: FeedbackTracker::default(),
             feedback: Vec::new(),
+            unclaimed: Vec::new(),
+            handled: Vec::new(),
+            claimed: Vec::new(),
         }
     }
 
@@ -112,28 +122,34 @@ impl EguiPad {
         ctx.with_plugin(f).unwrap_or_default()
     }
 
-    /// Whether [`Action::Back`] was triggered in the current pass.
-    /// `false` if egui-pad is not installed.
-    pub fn back_pressed(ctx: &Context) -> bool {
-        Self::with(ctx, |pad| pad.injector.back_pressed())
-    }
-
-    /// Whether `action` was triggered in the current pass, for the actions
-    /// the application handles: [`Action::Back`], [`Action::Menu`] (Start),
-    /// [`Action::View`] (Select), [`Action::PreviousTab`] and
-    /// [`Action::NextTab`] (LT / RT). egui-pad gives them no behaviour of its
-    /// own. `false` for other actions, and if egui-pad is not installed.
+    /// Handles `action`, one of those egui-pad leaves to the application:
+    /// [`Action::Back`] (when it does not stop editing a text field or close
+    /// a popup), [`Action::Menu`] (Start), [`Action::View`] (Select),
+    /// [`Action::PreviousTab`] and [`Action::NextTab`] (LT / RT).
+    ///
+    /// Returns `true` if it was triggered in the current pass and nothing
+    /// handled it yet, and then gives its feedback (event and vibration),
+    /// like egui-pad does for its own actions when they have an effect. Call
+    /// it only where the action does something: an action nobody handles
+    /// (LT on a screen without tabs) gives no feedback. The feedback is
+    /// reported at the next pass. `false` for other actions, and if
+    /// egui-pad is not installed.
     ///
     /// ```no_run
     /// # let ctx = egui::Context::default();
     /// # let mut tab = 0_usize;
     /// use egui_pad::{Action, EguiPad};
-    /// if EguiPad::pressed(&ctx, Action::NextTab) {
+    /// if EguiPad::handle(&ctx, Action::NextTab) {
     ///     tab = (tab + 1) % 3;
     /// }
     /// ```
-    pub fn pressed(ctx: &Context, action: Action) -> bool {
-        Self::with(ctx, |pad| pad.injector.pressed(action))
+    pub fn handle(ctx: &Context, action: Action) -> bool {
+        let handled = Self::with(ctx, |pad| pad.claim(action));
+        if handled {
+            // The feedback goes out at the next pass.
+            ctx.request_repaint();
+        }
+        handled
     }
 
     /// The kind of device used most recently. Useful to show button hints
@@ -155,8 +171,9 @@ impl EguiPad {
     /// sounds or give other feedback. Filtered by [`PadConfig::feedback`].
     /// Empty if egui-pad is not installed.
     ///
-    /// A move is reported one pass after the input, once egui has applied
-    /// it, and only if the focus actually moved.
+    /// A move is reported one pass after the input, once applied, and only
+    /// if the focus actually moved. The actions the app handles are reported
+    /// one pass after [`EguiPad::handle`], and only if it was called.
     pub fn feedback(ctx: &Context) -> Vec<FeedbackEvent> {
         Self::with(ctx, |pad| pad.feedback.clone())
     }
@@ -190,6 +207,20 @@ impl EguiPad {
 
     /// Reports `events` to the app as configured, and vibrates for those
     /// from the gamepad.
+    fn claim(&mut self, action: Action) -> bool {
+        if !self.injector.pressed(action) || self.handled.contains(&action) {
+            return false;
+        }
+        self.handled.push(action);
+        if let Some(feedback) = Feedback::of_app_action(action)
+            && let Some(i) = self.unclaimed.iter().position(|e| e.feedback == feedback)
+        {
+            let event = self.unclaimed.remove(i);
+            self.claimed.push(event);
+        }
+        true
+    }
+
     fn deliver(&mut self, events: &[FeedbackEvent]) {
         let config = &self.config.feedback;
         self.feedback
@@ -248,13 +279,21 @@ impl Plugin for EguiPad {
         self.actions.clear();
         self.actions.append(&mut self.pending);
         self.feedback.clear();
+        let claimed = std::mem::take(&mut self.claimed);
+        self.deliver(&claimed);
+        self.unclaimed.clear();
+        self.handled.clear();
 
         // Feedback is read from the input as it arrives, before `inject`
         // changes it.
         let focused = ctx.memory(|m| m.focused());
         let keyboard = FeedbackSource::Keyboard;
         let mut events = Vec::new();
-        let keys = Intent::of_keys(&input.events, self.injector.is_editing_text());
+        let keys = Intent::of_keys(
+            &input.events,
+            self.injector.is_editing_text(),
+            &self.config.injector.keys,
+        );
         self.tracker.on_input(keys, keyboard, focused, &mut events);
         let pushed = Intent::of_actions(&self.actions, false);
         self.tracker
@@ -271,20 +310,29 @@ impl Plugin for EguiPad {
             let source = FeedbackSource::Gamepad;
             self.tracker.on_input(intent, source, focused, &mut events);
         }
-        self.deliver(&events);
-
         self.needs_followup_pass = self.injector.inject(ctx, input, &self.actions);
+
+        // The app's actions give feedback once it handles them. A Back that
+        // does not reach it (it stopped editing, closed a popup) already
+        // had its effect.
+        let back_to_app = self.injector.back_pressed();
+        let (unclaimed, now): (Vec<_>, Vec<_>) = events.into_iter().partition(|e| {
+            e.feedback.is_for_app() && (e.feedback != Feedback::Back || back_to_app)
+        });
+        self.unclaimed = unclaimed;
+        self.deliver(&now);
     }
 
     fn on_begin_pass(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        // Before egui-pad gives the focus itself: that is not a move.
+        // After egui-pad applies the move found at the end of the last
+        // pass. Focus given without input is not a move: the tracker only
+        // checks moves that input asked for.
+        let focus_given = self.injector.begin_pass(&ctx);
         let mut events = Vec::new();
         self.tracker
             .on_begin_pass(ctx.memory(|m| m.focused()), &mut events);
         self.deliver(&events);
-
-        let focus_given = self.injector.begin_pass(&ctx);
 
         // Repaint requests must be made inside a pass: egui resets them when
         // a pass begins. A move waiting to be checked needs the next pass.
@@ -316,7 +364,6 @@ impl Plugin for EguiPad {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Feedback;
     use egui::{Id, Pos2, Rect, vec2};
 
     fn run(ctx: &Context, ui_fn: impl FnMut(&mut Ui)) {
@@ -347,9 +394,9 @@ mod tests {
         EguiPad::install(&ctx, PadConfig::default());
         EguiPad::push_action(&ctx, Action::Back);
         let mut seen = false;
-        run(&ctx, |ui| seen = EguiPad::back_pressed(ui.ctx()));
+        run(&ctx, |ui| seen = EguiPad::handle(ui.ctx(), Action::Back));
         assert!(seen);
-        run(&ctx, |ui| seen = EguiPad::back_pressed(ui.ctx()));
+        run(&ctx, |ui| seen = EguiPad::handle(ui.ctx(), Action::Back));
         assert!(!seen, "back lasts one pass");
     }
 
@@ -366,7 +413,7 @@ mod tests {
     #[test]
     fn helpers_are_harmless_without_the_plugin() {
         let ctx = Context::default();
-        assert!(!EguiPad::back_pressed(&ctx));
+        assert!(!EguiPad::handle(&ctx, Action::Back));
         assert_eq!(EguiPad::config(&ctx), None);
     }
 
@@ -440,11 +487,70 @@ mod tests {
         assert!(EguiPad::feedback(&ctx).is_empty());
 
         EguiPad::push_action(&ctx, Action::Back);
-        two_buttons(&ctx, vec![]);
+        run(&ctx, |ui| assert!(EguiPad::handle(ui.ctx(), Action::Back)));
+        run(&ctx, |_| {});
         assert!(
             EguiPad::feedback(&ctx).is_empty(),
             "pushed actions count as keyboard"
         );
+    }
+
+    fn feedback_of(feedback: Feedback) -> [FeedbackEvent; 1] {
+        [FeedbackEvent {
+            feedback,
+            source: FeedbackSource::Keyboard,
+        }]
+    }
+
+    #[test]
+    fn app_actions_give_feedback_once_handled() {
+        let ctx = Context::default();
+        EguiPad::install(&ctx, PadConfig::default());
+
+        // Handled: reported at the next pass, like a move.
+        EguiPad::push_action(&ctx, Action::NextTab);
+        let mut handled = (false, false);
+        run(&ctx, |ui| {
+            handled = (
+                EguiPad::handle(ui.ctx(), Action::NextTab),
+                EguiPad::handle(ui.ctx(), Action::NextTab),
+            );
+        });
+        assert_eq!(handled, (true, false), "handled once");
+        assert!(EguiPad::feedback(&ctx).is_empty());
+        assert!(ctx.has_requested_repaint());
+        run(&ctx, |_| {});
+        assert_eq!(EguiPad::feedback(&ctx), feedback_of(Feedback::NextTab));
+
+        // Not handled: no feedback.
+        EguiPad::push_action(&ctx, Action::Menu);
+        run(&ctx, |_| {});
+        run(&ctx, |_| {});
+        assert!(EguiPad::feedback(&ctx).is_empty());
+        assert!(
+            !EguiPad::handle(&ctx, Action::Activate),
+            "not an app action"
+        );
+    }
+
+    #[test]
+    fn back_that_stops_editing_gives_feedback_at_once() {
+        let ctx = Context::default();
+        EguiPad::install(&ctx, PadConfig::directional_first());
+        let mut text = String::new();
+        let mut field = |ctx: &Context| {
+            run(ctx, |ui| {
+                ui.text_edit_singleline(&mut text);
+            });
+        };
+        field(&ctx);
+        EguiPad::push_action(&ctx, Action::Activate);
+        field(&ctx);
+        assert!(EguiPad::is_editing_text(&ctx));
+        EguiPad::push_action(&ctx, Action::Back);
+        field(&ctx);
+        assert!(!EguiPad::is_editing_text(&ctx));
+        assert_eq!(EguiPad::feedback(&ctx), feedback_of(Feedback::Back));
     }
 
     #[cfg(feature = "serde")]

@@ -38,5 +38,7 @@ variant without focus until the first arrow press.
 - Browsers hide gamepads from a page until a button is pressed while the page
   is open: press any button once to make the gamepad appear.
 - Click the page once so that it receives keyboard input.
+- Sounds start only after the page received a click or a key press:
+  browsers do not count gamepad buttons as interaction.
 - Vibration is not available through gilrs on the web:
   `EguiPad::rumble` returns `false`.

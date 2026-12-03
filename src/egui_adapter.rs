@@ -5,7 +5,7 @@ use egui::{
     accesskit::{self, ActionRequest, TreeId},
 };
 
-use crate::{Action, Direction};
+use crate::{Action, Direction, spatial};
 
 /// The kind of device the user is currently driving the UI with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -130,6 +130,15 @@ impl Default for InjectorConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Step {
+    direction: Direction,
+    /// Whether an arrow key went to egui for this step, which the focused
+    /// widget may use (a slider changes its value). A step out of a text
+    /// field sends none.
+    arrow_sent: bool,
+}
+
 /// How many recently focused widgets are remembered for focus restoration.
 const HISTORY_LEN: usize = 32;
 
@@ -167,9 +176,16 @@ pub struct ActionInjector {
     /// The text field being edited, if any. A focused text field that is
     /// not being edited only holds the focus, like any other widget.
     editing: Option<Id>,
-    /// A move out of a text field that is not being edited, applied in
-    /// `begin_pass`: arrow keys would move its text cursor instead.
+    /// A move out of a text field that is not being edited: arrow keys
+    /// would move its text cursor instead, so none is sent to egui.
     move_out_of_text: Option<Direction>,
+    /// The directional step asked for in the pass being run, if a widget
+    /// has the focus. egui-pad moves the focus itself (see [`crate::spatial`]):
+    /// egui's own move is cancelled in `begin_pass`, and the target is found
+    /// in `end_pass`, once it is known whether the focused widget used the
+    /// arrow (see [`keeps_arrow`]). The focus moves there at the end of the
+    /// pass, as egui's own move would.
+    step: Option<Step>,
     /// The text cursor stroke from the style, saved while the cursor is
     /// hidden because a focused field is not being edited.
     hidden_cursor: Option<Stroke>,
@@ -307,8 +323,13 @@ impl ActionInjector {
                 },
                 Action::Back => {
                     // First Back closes the editing, like closing the
-                    // keyboard on a TV. Not Escape: in egui it drops the focus.
-                    if self.editing.take().is_none() {
+                    // keyboard on a TV (not Escape: in egui it drops the
+                    // focus), then an open popup; only then is it the app's.
+                    let stopped_editing = self.editing.take().is_some();
+                    if !stopped_editing && egui::Popup::is_any_open(ctx) {
+                        self.close_popups(ctx);
+                        changed = true;
+                    } else if !stopped_editing {
                         self.pressed.push(Action::Back);
                     }
                 }
@@ -324,9 +345,35 @@ impl ActionInjector {
             }
         }
 
+        self.step = match self.move_out_of_text {
+            Some(direction) => Some(Step {
+                direction,
+                arrow_sent: false,
+            }),
+            None => focused.and(first_arrow(&raw.events)).map(|direction| Step {
+                direction,
+                arrow_sent: true,
+            }),
+        };
+
         self.hide_cursor(ctx, self.is_parked(text_field));
 
         changed || raw.events.len() > events_before
+    }
+
+    /// Closes the open popups (combo boxes, menus, colour pickers) and gives
+    /// the focus back to the widget focused before them, the one that
+    /// opened them.
+    fn close_popups(&self, ctx: &Context) {
+        egui::Popup::close_all(ctx);
+        let opener = self.history.iter().rev().copied().find(|id| {
+            ctx.read_response(*id).is_some_and(|response| {
+                !is_popup_layer(response.layer_id) && is_reachable(ctx, *id)
+            })
+        });
+        if let Some(id) = opener {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
     }
 
     /// Hides the text cursor of a focused field that is not being edited,
@@ -446,8 +493,8 @@ impl ActionInjector {
     /// - A lost focus is given back when the user navigates, or at once under
     ///   [`FocusPolicy::Always`].
     ///
-    /// Returns `true` if it gave the focus, in which case one more pass is
-    /// worth running.
+    /// Returns `true` if it gave the focus or a move is under way, in which
+    /// case one more pass is worth running.
     pub fn begin_pass(&mut self, ctx: &Context) -> bool {
         let directional = self.modality == InputModality::Directional;
         let navigation = self.navigation.take();
@@ -462,18 +509,20 @@ impl ActionInjector {
             focused = None;
         }
 
-        let move_out_of_text = self.move_out_of_text.take();
         if let Some(id) = focused {
             self.remember(id);
             if self.editing != Some(id) {
                 clear_selection(ctx, id);
             }
             self.auto_focus_attempted = false;
-            if let Some(direction) = move_out_of_text {
-                ctx.memory_mut(|m| m.move_focus(focus_direction(direction)));
+            if self.step.is_some() && self.editing != Some(id) {
+                // egui-pad finds the target itself, in `end_pass`. (While
+                // editing, the arrows belong to the text, and egui decides.)
+                ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
             }
-            return false;
+            return self.step.is_some();
         }
+        self.step = None;
 
         let automatic = self.config.focus_policy == FocusPolicy::Always
             && directional
@@ -510,10 +559,22 @@ impl ActionInjector {
         true
     }
 
-    /// Step 3, on the output of every pass: a focused text field that is not
-    /// being edited must not ask the platform for text input, which may bring
-    /// up an on-screen keyboard.
-    pub fn end_pass(&self, ctx: &Context, output: &mut PlatformOutput) {
+    /// Step 3, on the output of every pass:
+    ///
+    /// - finds where a directional step moves the focus, unless the focused
+    ///   widget used the arrow;
+    /// - a focused text field that is not being edited must not ask the
+    ///   platform for text input, which may bring up an on-screen keyboard.
+    pub fn end_pass(&mut self, ctx: &Context, output: &mut PlatformOutput) {
+        if let Some(step) = self.step.take()
+            && let Some(focused) = ctx.memory(|m| m.focused())
+            && self.editing != Some(focused)
+            && (!step.arrow_sent || !keeps_arrow(ctx, focused, step.direction))
+            && let Some(target) = find_target(ctx, focused, step.direction)
+        {
+            ctx.memory_mut(|m| m.request_focus(target));
+        }
+
         let text_field = ctx
             .memory(|m| m.focused())
             .filter(|id| is_text_input(ctx, *id));
@@ -556,6 +617,110 @@ impl ActionInjector {
     }
 }
 
+/// Whether the focused widget `id` used the arrow of `direction` in this
+/// pass, so the focus must stay:
+///
+/// - A slider keeps the arrows of its axis (it changes its value). It tells
+///   egui with a focus filter, which cannot be read: it is recognised as
+///   egui draws it, a widget that senses drags but not clicks, longer along
+///   its axis.
+/// - Other widgets, like `DragValue`, consume the key.
+fn keeps_arrow(ctx: &Context, id: Id, direction: Direction) -> bool {
+    let slider_axis = ctx.viewport(|v| {
+        v.this_pass.widgets.get(id).and_then(|w| {
+            (w.sense.senses_drag() && !w.sense.senses_click())
+                .then(|| w.rect.width() >= w.rect.height())
+        })
+    });
+    let horizontal = matches!(direction, Direction::Left | Direction::Right);
+    slider_axis == Some(horizontal) || !arrow_unused(ctx, direction)
+}
+
+/// Whether an unmodified press of the arrow for `direction` is still among
+/// the pass' input: no widget consumed it.
+fn arrow_unused(ctx: &Context, direction: Direction) -> bool {
+    let arrow = arrow_key(direction);
+    ctx.input(|i| {
+        i.events.iter().any(|event| {
+            matches!(
+                event,
+                Event::Key { key, pressed: true, modifiers, .. }
+                    if *key == arrow && !modifiers.any()
+            )
+        })
+    })
+}
+
+/// The widget the focus moves to from `from` in `direction`, among the
+/// widgets of the pass that can take the focus, if any.
+///
+/// The focus stays in its layer when it can. An open popup (combo box,
+/// menu) takes the focus in, and keeps it until it closes.
+fn find_target(ctx: &Context, from: Id, direction: Direction) -> Option<Id> {
+    let widgets: Vec<egui::WidgetRect> = ctx.viewport(|viewport| {
+        viewport
+            .this_pass
+            .widgets
+            .layers()
+            .flat_map(|(_, widgets)| widgets.iter().copied())
+            .collect()
+    });
+    let global = |w: &egui::WidgetRect| {
+        ctx.layer_transform_to_global(w.layer_id)
+            .map_or(w.rect, |transform| transform * w.rect)
+    };
+    let origin = widgets.iter().rev().find(|w| w.id == from)?;
+    let from_rect = global(origin);
+    let mut candidates: Vec<&egui::WidgetRect> = widgets
+        .iter()
+        .filter(|w| {
+            w.id != from
+                && w.sense.is_focusable()
+                && w.enabled
+                && w.visible
+                && ctx.memory(|m| m.allows_interaction(w.layer_id))
+        })
+        .collect();
+
+    let is_popup = |w: &egui::WidgetRect| is_popup_layer(w.layer_id);
+    let entering_popup = !is_popup(origin) && candidates.iter().any(|w| is_popup(w));
+    if is_popup(origin) || entering_popup {
+        candidates.retain(|w| is_popup(w));
+    }
+
+    let pick = |same_layer: bool| {
+        spatial::best_candidate(
+            from_rect,
+            direction,
+            candidates
+                .iter()
+                .filter(|w| !same_layer || w.layer_id == origin.layer_id)
+                .map(|w| (w.id, global(w))),
+        )
+    };
+    pick(true).or_else(|| pick(false)).or_else(|| {
+        // Into a popup that is not in the direction pressed: its first widget.
+        entering_popup
+            .then(|| {
+                candidates
+                    .iter()
+                    .min_by(|a, b| {
+                        let (a, b) = (global(a).min, global(b).min);
+                        (a.y, a.x)
+                            .partial_cmp(&(b.y, b.x))
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .map(|w| w.id)
+            })
+            .flatten()
+    })
+}
+
+/// Whether `layer` holds popups: combo boxes, menus, colour pickers.
+fn is_popup_layer(layer: egui::LayerId) -> bool {
+    layer.order == egui::Order::Foreground
+}
+
 /// Whether `id` was on screen in the last pass and can take the focus now
 /// (focusable, enabled, and not behind a modal).
 ///
@@ -595,15 +760,6 @@ fn clear_selection(ctx: &Context, id: Id) {
             .cursor
             .set_char_range(Some(egui::text::CCursorRange::one(end)));
         state.store(ctx, id);
-    }
-}
-
-fn focus_direction(direction: Direction) -> FocusDirection {
-    match direction {
-        Direction::Up => FocusDirection::Up,
-        Direction::Down => FocusDirection::Down,
-        Direction::Left => FocusDirection::Left,
-        Direction::Right => FocusDirection::Right,
     }
 }
 

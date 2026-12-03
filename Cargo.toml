@@ -32,9 +32,13 @@ path = "examples/demo/main.rs"
 test = true
 required-features = ["egui", "gilrs"]
 
+# The demo's feedback sounds, synthesized. On the web it uses Web Audio.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+rodio = { version = "0.23.0", default-features = false, features = ["playback"] }
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-futures = "0.4.80"
-web-sys = { version = "0.3.107", features = ["Window", "Document", "Location", "HtmlCanvasElement"] }
+web-sys = { version = "0.3.107", features = ["Window", "Document", "Location", "HtmlCanvasElement", "AudioContext", "AudioDestinationNode", "AudioNode", "AudioParam", "GainNode", "OscillatorNode", "OscillatorType", "AudioScheduledSourceNode", "BaseAudioContext"] }
 
 [package.metadata.docs.rs]
 all-features = true

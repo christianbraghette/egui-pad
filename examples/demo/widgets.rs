@@ -363,71 +363,181 @@ impl Widgets {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui_pad::{Action, Direction, EguiPad, PadConfig};
+    use crate::harness::Harness;
+    use egui_pad::Direction::{self, Down, Left, Right, Up};
 
-    /// Walks the Widgets screen with `presses` actions, one every few
-    /// passes: `action(stuck)` picks each, `stuck` telling whether the last
-    /// one left the focus where it was. Returns the widgets the focus
-    /// visited, in order, without repeats.
-    fn walk(presses: usize, action: impl Fn(bool) -> Action) -> Vec<egui::Id> {
-        let ctx = egui::Context::default();
-        EguiPad::install(&ctx, PadConfig::directional_first());
+    #[test]
+    fn right_skips_the_disabled_button() {
         let mut widgets = Widgets::default();
-        let mut visited = Vec::new();
-        let mut before = None;
-        for pass in 0..presses * 3 {
-            if pass % 3 == 0 {
-                let focused = ctx.memory(|m| m.focused());
-                EguiPad::push_action(&ctx, action(pass > 0 && focused == before));
-                before = focused;
-            }
-            let raw = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(800.0, 600.0),
-                )),
-                time: Some(pass as f64 / 60.0),
-                focused: true,
-                ..Default::default()
-            };
-            ctx.run_ui(raw, |ui| {
-                egui::CentralPanel::default().show(ui, |ui| widgets.ui(ui));
-            })
-            .drop_without_applying_deltas();
-            if let Some(id) = ctx.memory(|m| m.focused())
-                && visited.last() != Some(&id)
-            {
-                visited.push(id);
-            }
-        }
-        visited
+        let mut screen = Harness::new(|ui| widgets.ui(ui));
+        screen.focus("Small");
+        assert_eq!(screen.after(&[Right]).as_deref(), Some("Link"));
+        assert_eq!(screen.after(&[Left]).as_deref(), Some("Small"));
     }
 
-    fn distinct(visited: &[egui::Id]) -> usize {
-        visited
-            .iter()
-            .collect::<std::collections::HashSet<_>>()
-            .len()
+    #[test]
+    fn the_end_of_a_row_keeps_the_focus() {
+        let mut widgets = Widgets::default();
+        let mut screen = Harness::new(|ui| widgets.ui(ui));
+        screen.focus("Italic");
+        assert_eq!(screen.after(&[Right]).as_deref(), Some("Italic"));
+    }
+
+    #[test]
+    fn up_and_down_go_line_by_line() {
+        let mut widgets = Widgets::default();
+        let mut screen = Harness::new(|ui| widgets.ui(ui));
+        screen.focus("Cherry");
+        assert_eq!(
+            screen.after(&[Down]).as_deref(),
+            Some("Apple"),
+            "the combo box"
+        );
+        screen.focus("Cherry");
+        assert_eq!(screen.after(&[Up]).as_deref(), Some("Checkbox"));
+        assert_eq!(screen.after(&[Down]).as_deref(), Some("Apple"), "the radio");
+    }
+
+    #[test]
+    fn sliders_keep_the_focus_while_changing_value() {
+        let mut widgets = Widgets::default();
+        let mut screen = Harness::new(|ui| widgets.ui(ui));
+        screen.focus("Integer slider");
+        assert_eq!(screen.after(&[Right]).as_deref(), Some("Integer slider"));
+        assert_eq!(
+            screen.after(&[Left, Left]).as_deref(),
+            Some("Integer slider")
+        );
+        screen.focus("Stepped slider");
+        assert_eq!(screen.after(&[Down]).as_deref(), Some("Slider 40"));
+        // Up raises the value of a vertical slider.
+        assert_eq!(screen.after(&[Up]).as_deref(), Some("Slider 41"));
+        assert_eq!(screen.after(&[Down, Down]).as_deref(), Some("Slider 39"));
+        drop(screen);
+        assert_eq!(widgets.level, 2);
+    }
+
+    #[test]
+    fn the_vertical_slider_leaves_sideways() {
+        let mut widgets = Widgets::default();
+        let mut screen = Harness::new(|ui| widgets.ui(ui));
+        screen.focus("Stepped slider");
+        assert_eq!(screen.after(&[Down]).as_deref(), Some("Slider 40"));
+        // Up and Down change its value: Right is the way out, to the
+        // number boxes beside it.
+        let beside = screen.after(&[Right]);
+        assert!(
+            matches!(beside.as_deref(), Some("SpinButton 12.5" | "SpinButton 3")),
+            "went to {beside:?}"
+        );
+        assert_eq!(screen.after(&[Left]).as_deref(), Some("Slider 40"));
+    }
+
+    #[test]
+    fn grid_moves_cell_by_cell() {
+        let mut widgets = Widgets::default();
+        let mut screen = Harness::new(|ui| widgets.ui(ui));
+        screen.focus("B2");
+        assert_eq!(screen.after(&[Right]).as_deref(), Some("B3"));
+        assert_eq!(screen.after(&[Down]).as_deref(), Some("C3"));
+        assert_eq!(screen.after(&[Left]).as_deref(), Some("C2"));
+        assert_eq!(screen.after(&[Up, Up]).as_deref(), Some("A2"));
+    }
+
+    #[test]
+    fn the_combo_box_popup_takes_the_focus_and_back_closes_it() {
+        let mut widgets = Widgets::default();
+        let mut screen = Harness::new(|ui| widgets.ui(ui));
+        screen.focus("Apple");
+        screen.press(Down);
+        screen.push(egui_pad::Action::Activate);
+        assert!(
+            egui::Popup::is_any_open(screen.ctx()),
+            "the popup did not open"
+        );
+        // Down goes into the popup, to its options.
+        let option = screen.after(&[Down]);
+        assert!(
+            matches!(option.as_deref(), Some("Apple" | "Banana" | "Cherry")),
+            "went to {option:?}"
+        );
+        assert!(screen.focused_in_popup());
+        screen.push(egui_pad::Action::Back);
+        assert!(
+            !egui::Popup::is_any_open(screen.ctx()),
+            "Back did not close it"
+        );
+        assert!(!screen.focused_in_popup());
+        assert!(!screen.back_pressed(), "Back went to the app too");
+    }
+
+    #[test]
+    fn back_closes_a_menu() {
+        let mut widgets = Widgets::default();
+        let mut screen = Harness::new(|ui| widgets.ui(ui));
+        screen.focus("Menu");
+        screen.push(egui_pad::Action::Activate);
+        assert!(
+            egui::Popup::is_any_open(screen.ctx()),
+            "the menu did not open"
+        );
+        screen.press(Down);
+        assert!(screen.focused_in_popup());
+        screen.push(egui_pad::Action::Back);
+        assert!(!egui::Popup::is_any_open(screen.ctx()));
+        assert_eq!(screen.focused().as_deref(), Some("Menu"));
+    }
+
+    /// Walks the screen with `presses` presses, `next(stuck)` picking each,
+    /// `stuck` telling whether the last left the focus where it was.
+    /// Returns how many widgets the focus visited.
+    fn walk(presses: usize, mut next: impl FnMut(bool) -> Direction) -> usize {
+        let mut widgets = Widgets::default();
+        let mut screen = Harness::new(|ui| widgets.ui(ui));
+        screen.press(Down);
+        let mut visited = std::collections::HashSet::new();
+        let mut before = None;
+        for _ in 0..presses {
+            let focused = screen.focused_id();
+            visited.extend(focused);
+            screen.press(next(focused == before));
+            before = focused;
+        }
+        visited.len()
     }
 
     #[test]
     fn next_goes_through_the_whole_screen() {
+        let mut widgets = Widgets::default();
+        let mut screen = Harness::new(|ui| widgets.ui(ui));
+        let mut visited = std::collections::HashSet::new();
+        for _ in 0..60 {
+            screen.push(egui_pad::Action::Next);
+            visited.extend(screen.focused_id());
+        }
         // Every press reaches a new widget: nothing traps the focus.
-        let reached = distinct(&walk(60, |_| Action::Next));
-        assert_eq!(reached, 60, "the focus got stuck");
+        assert_eq!(visited.len(), 60, "the focus got stuck");
     }
 
     #[test]
-    fn down_goes_through_the_whole_screen() {
-        // Like a user: Down, and Right where Down is kept by a widget (the
-        // vertical slider) or there is nothing below.
-        let reached = distinct(&walk(80, |stuck| {
-            Action::Navigate(if stuck {
-                Direction::Right
-            } else {
-                Direction::Down
-            })
-        }));
-        assert!(reached >= 40, "only {reached} widgets reached");
+    fn arrows_go_through_the_whole_screen() {
+        // Like a user reading the screen: along a row to its end, down a
+        // row, back along it, and so on. Right gets off the vertical
+        // slider, which keeps Up and Down.
+        let mut sweep = Right;
+        let mut last = Right;
+        let reached = walk(150, |stuck| {
+            last = match (last, stuck) {
+                (Down, false) => {
+                    sweep = if sweep == Right { Left } else { Right };
+                    sweep
+                }
+                (Down, true) => Right,
+                (_, true) => Down,
+                (other, false) => other,
+            };
+            last
+        });
+        assert!(reached >= 60, "only {reached} widgets reached");
     }
 }

@@ -3,7 +3,7 @@
 use egui::{Event, Id, Key};
 
 use super::{Feedback, FeedbackEvent, FeedbackSource};
-use crate::Action;
+use crate::{Action, KeyMap};
 
 /// What the input of one pass asked for, before egui applies it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -12,25 +12,42 @@ pub(crate) struct Intent {
     pub moves: Option<bool>,
     pub activates: bool,
     pub back: bool,
+    pub menu: bool,
+    pub view: bool,
+    pub previous_tab: bool,
+    pub next_tab: bool,
 }
 
 impl Intent {
     /// The intent of gamepad (or pushed) `actions`; `repeated` tells whether
     /// their navigation was an auto-repeat step.
     pub fn of_actions(actions: &[Action], repeated: bool) -> Self {
-        let moves = actions
-            .iter()
-            .any(|a| matches!(a, Action::Navigate(_) | Action::Next | Action::Previous));
-        Self {
-            moves: moves.then_some(repeated),
-            activates: actions.contains(&Action::Activate),
-            back: actions.contains(&Action::Back),
+        let mut intent = Self::default();
+        for action in actions {
+            intent.add(*action, repeated);
+        }
+        intent
+    }
+
+    fn add(&mut self, action: Action, repeated: bool) {
+        match action {
+            Action::Navigate(_) | Action::Next | Action::Previous => {
+                self.moves = Some(self.moves.unwrap_or(true) && repeated);
+            }
+            Action::Activate => self.activates = true,
+            Action::Back => self.back = true,
+            Action::Menu => self.menu = true,
+            Action::View => self.view = true,
+            Action::PreviousTab => self.previous_tab = true,
+            Action::NextTab => self.next_tab = true,
+            Action::Scroll(_) => {}
         }
     }
 
     /// The intent of keyboard `events`. `editing` tells whether a text
-    /// field is being edited, where Enter and Space are text, not a click.
-    pub fn of_keys(events: &[Event], editing: bool) -> Self {
+    /// field is being edited, where Enter and Space are text, not a click
+    /// and `keys` (the shortcuts, off while editing) do not apply.
+    pub fn of_keys(events: &[Event], editing: bool, keys: &KeyMap) -> Self {
         let mut intent = Self::default();
         for event in events {
             let Event::Key {
@@ -43,6 +60,14 @@ impl Intent {
             else {
                 continue;
             };
+            if !editing && let Some(action) = keys.action_for(*key, *modifiers) {
+                // Holding a shortcut repeats scrolling only, as in the
+                // injector.
+                if !*repeat {
+                    intent.add(action, false);
+                }
+                continue;
+            }
             let shift_tab = *key == Key::Tab && modifiers.shift_only();
             if modifiers.any() && !shift_tab {
                 continue;
@@ -63,9 +88,10 @@ impl Intent {
 
 /// Turns input into [`FeedbackEvent`]s from its effect.
 ///
-/// Activate and Back are reported at once. A move is checked once egui has
-/// applied it: egui moves the focus at the end of the pass that received
-/// the input, so the result is known at the start of the next one.
+/// Activate and the app actions come out at once (the plugin holds the app
+/// actions until the app handles them). A move is checked once applied: the
+/// focus moves at the end of the pass that received the input, so the
+/// result is known at the start of the next one.
 #[derive(Debug, Default)]
 pub(crate) struct FeedbackTracker {
     pending: Option<PendingMove>,
@@ -95,8 +121,16 @@ impl FeedbackTracker {
         if intent.activates && focused.is_some() {
             push(Feedback::Activated);
         }
-        if intent.back {
-            push(Feedback::Back);
+        for (pressed, feedback) in [
+            (intent.back, Feedback::Back),
+            (intent.menu, Feedback::Menu),
+            (intent.view, Feedback::View),
+            (intent.previous_tab, Feedback::PreviousTab),
+            (intent.next_tab, Feedback::NextTab),
+        ] {
+            if pressed {
+                push(feedback);
+            }
         }
         if let Some(repeated) = intent.moves {
             self.pending = Some(PendingMove {
@@ -236,7 +270,8 @@ mod tests {
     #[test]
     fn keys_are_read_as_intents() {
         let none = Modifiers::NONE;
-        let of = |events: &[Event]| Intent::of_keys(events, false);
+        let keys = KeyMap::default();
+        let of = |events: &[Event]| Intent::of_keys(events, false, &keys);
         assert_eq!(of(&[key(Key::ArrowDown, false, none)]).moves, Some(false));
         assert_eq!(of(&[key(Key::ArrowDown, true, none)]).moves, Some(true));
         assert_eq!(
@@ -261,9 +296,50 @@ mod tests {
     }
 
     #[test]
+    fn shortcuts_are_read_as_their_actions() {
+        let keys = KeyMap::default();
+        let alt_right = [key(Key::ArrowRight, false, Modifiers::ALT)];
+        let intent = Intent::of_keys(&alt_right, false, &keys);
+        assert!(intent.next_tab);
+        assert_eq!(intent.moves, None);
+        assert!(
+            !Intent::of_keys(&alt_right, true, &keys).next_tab,
+            "not while editing"
+        );
+        let held = [key(Key::ArrowLeft, true, Modifiers::ALT)];
+        assert!(
+            !Intent::of_keys(&held, false, &keys).previous_tab,
+            "no repeat"
+        );
+    }
+
+    #[test]
+    fn app_actions_are_reported_at_once() {
+        let mut tracker = FeedbackTracker::default();
+        let mut out = Vec::new();
+        let actions = [
+            Action::Menu,
+            Action::View,
+            Action::PreviousTab,
+            Action::NextTab,
+        ];
+        tracker.on_input(Intent::of_actions(&actions, false), PAD, None, &mut out);
+        let kinds: Vec<_> = out.iter().map(|e| e.feedback).collect();
+        assert_eq!(
+            kinds,
+            [
+                Feedback::Menu,
+                Feedback::View,
+                Feedback::PreviousTab,
+                Feedback::NextTab
+            ]
+        );
+    }
+
+    #[test]
     fn enter_and_space_are_text_while_editing() {
         let none = Modifiers::NONE;
         let events = [key(Key::Enter, false, none), key(Key::Space, false, none)];
-        assert!(!Intent::of_keys(&events, true).activates);
+        assert!(!Intent::of_keys(&events, true, &KeyMap::default()).activates);
     }
 }

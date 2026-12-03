@@ -16,6 +16,9 @@
 //! In the browser: see `web/README.md`. Add `?pointer-first` to the URL for
 //! the pointer-first variant.
 
+#[cfg(test)]
+mod harness;
+mod sounds;
 mod widgets;
 
 use eframe::egui;
@@ -131,6 +134,8 @@ struct Demo {
     vibration: Option<&'static str>,
     /// The last feedback event: where an app would play a sound.
     last_feedback: Option<FeedbackEvent>,
+    /// A tone for each feedback event.
+    sounds: sounds::Sounds,
 }
 
 impl Default for Demo {
@@ -149,6 +154,7 @@ impl Default for Demo {
             binding: None,
             vibration: None,
             last_feedback: None,
+            sounds: sounds::Sounds::new(),
         }
     }
 }
@@ -157,8 +163,12 @@ impl eframe::App for Demo {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         // The actions egui-pad leaves to the app. What they do is up to it.
+        // `handle` gives their feedback (sound event, vibration), so it is
+        // called only where the action does something: Back on the main
+        // screen, or the tabs behind a dialog, give none.
         let dialog_open = self.confirm_reset || self.menu_open;
-        if EguiPad::back_pressed(&ctx) {
+        let back_does_something = dialog_open || self.screen != Screen::Main;
+        if back_does_something && EguiPad::handle(&ctx, Action::Back) {
             if self.confirm_reset {
                 self.confirm_reset = false;
             } else if self.menu_open {
@@ -167,24 +177,25 @@ impl eframe::App for Demo {
                 self.screen = Screen::Main;
             }
         }
-        if EguiPad::pressed(&ctx, Action::Menu) && !self.confirm_reset {
+        if !self.confirm_reset && EguiPad::handle(&ctx, Action::Menu) {
             self.menu_open = !self.menu_open;
         }
-        if EguiPad::pressed(&ctx, Action::View) {
+        if EguiPad::handle(&ctx, Action::View) {
             self.show_help = !self.show_help;
         }
         if !dialog_open {
-            if EguiPad::pressed(&ctx, Action::PreviousTab) {
+            if EguiPad::handle(&ctx, Action::PreviousTab) {
                 self.screen = self.screen.tab(-1);
             }
-            if EguiPad::pressed(&ctx, Action::NextTab) {
+            if EguiPad::handle(&ctx, Action::NextTab) {
                 self.screen = self.screen.tab(1);
             }
         }
 
-        // An app would play a sound for each of these.
-        if let Some(event) = EguiPad::feedback(&ctx).last() {
-            self.last_feedback = Some(*event);
+        // A sound for each feedback event.
+        for event in EguiPad::feedback(&ctx) {
+            self.sounds.play(event.feedback);
+            self.last_feedback = Some(event);
         }
 
         egui::Panel::bottom("status").show(ui, |ui| {
@@ -404,6 +415,7 @@ impl Demo {
             config.feedback.haptics.enabled = haptics;
             EguiPad::set_config(&ctx, config);
         }
+        ui.checkbox(&mut self.sounds.enabled, "Sounds");
         if ui.button("Test vibration").clicked() {
             self.vibration = Some(if EguiPad::rumble(&ctx, Rumble::default()) {
                 "Vibrating."
@@ -414,5 +426,30 @@ impl Demo {
         if let Some(message) = self.vibration {
             ui.label(message);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_pad::Direction::{Down, Left, Right, Up};
+    use harness::Harness;
+
+    #[test]
+    fn settings_rows_are_reached_from_the_radios() {
+        let mut demo = Demo::default();
+        let mut screen = Harness::new(|ui| demo.main_screen(ui));
+        screen.focus("Medium");
+        // The button below it, on the row of screen buttons.
+        assert_eq!(screen.after(&[Down]).as_deref(), Some("Widgets →"));
+        screen.focus("Medium");
+        assert_eq!(screen.after(&[Up]).as_deref(), Some("Subtitles"));
+        screen.focus("Medium");
+        assert_eq!(screen.after(&[Right]).as_deref(), Some("High"));
+        assert_eq!(screen.after(&[Left, Left]).as_deref(), Some("Low"));
+        assert_eq!(
+            screen.after(&[Right, Right, Up]).as_deref(),
+            Some("Subtitles")
+        );
     }
 }

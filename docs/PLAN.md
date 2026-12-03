@@ -31,7 +31,12 @@ modo nativo e su entrambi egui è ancora debole.
 3. **Il focus non fa scorrere la vista**: con la tastiera si può finire su un
    widget fuori dallo schermo dentro una `ScrollArea`.
 4. **Nessun supporto gamepad**.
-5. **eframe non si ridisegna per il gamepad**: gli eventi del controller non
+5. **La navigazione spaziale salta tra le righe**: il cono di ±45° con
+   punteggio distanza/angolo preferisce un widget vicino della riga sotto al
+   successivo della stessa riga (un pulsante disattivato in mezzo basta), e
+   da fine riga salta a blocchi lontani. `egui-pad` la sostituisce
+   (`src/spatial.rs`).
+6. **eframe non si ridisegna per il gamepad**: gli eventi del controller non
    svegliano il loop, quindi serve un repaint periodico quando c'è un gamepad
    collegato.
 
@@ -69,6 +74,7 @@ modo nativo e su entrambi egui è ancora debole.
 | `src/feedback/mod.rs` | — | Eventi di feedback (`Feedback`, `FeedbackEvent`) e la loro configurazione |
 | `src/feedback/tracker.rs` | `egui` | Dall'input e dal focus agli eventi: si segue l'effetto, non il tasto |
 | `src/feedback/haptics.rs` | `gilrs` | `Haptics`: quale vibrazione per quale evento |
+| `src/spatial.rs` | `egui` | Navigazione spaziale: quale widget per una direzione (regole da TV) |
 | `src/egui_adapter.rs` | `egui` | `ActionInjector`: applica le `Action` a egui, politica del focus, ripristino, modali |
 | `src/pad.rs` | `egui` (gamepad con `gilrs`) | `EguiPad`: il plugin, integrazione in una riga |
 
@@ -82,11 +88,11 @@ adattatori per altri framework.
 | `Navigate(dir)` | D-pad, stick sinistro | frecce | freccia (o Tab/Shift+Tab se niente ha il focus) |
 | `Next` / `Previous` | RB / LB | Tab / Shift+Tab | Tab / Shift+Tab |
 | `Activate` | A (South) | Invio / Spazio | Invio |
-| `Back` | B (East) | — | flag `back_pressed()` letto dall'app |
+| `Back` | B (East) | — | chiude la modifica o i popup; altrimenti `handle(Back)` dell'app |
 | `Scroll(dir)` | stick destro | — | richiesta AccessKit `ScrollUp/Down/…` sul widget con il focus |
-| `Menu` | Start | — | nessuno: `pressed(Menu)` letto dall'app |
-| `View` | Select (View) | — | nessuno: `pressed(View)` letto dall'app |
-| `PreviousTab` / `NextTab` | LT / RT | — | nessuno: `pressed(…)` letto dall'app |
+| `Menu` | Start | — | nessuno: `handle(Menu)` dell'app |
+| `View` | Select (View) | — | nessuno: `handle(View)` dell'app |
+| `PreviousTab` / `NextTab` | LT / RT | — | nessuno: `handle(…)` dell'app |
 
 Nota sui nomi di gilrs: `LeftTrigger` / `RightTrigger` sono i dorsali
 (LB / RB), `LeftTrigger2` / `RightTrigger2` i grilletti analogici (LT / RT),
@@ -101,7 +107,7 @@ che gilrs considera premuti oltre il 75% della corsa.
 egui_pad::EguiPad::install(&cc.egui_ctx, egui_pad::PadConfig::default());
 
 // Nel codice della UI:
-if egui_pad::EguiPad::back_pressed(ui.ctx()) { /* torna indietro */ }
+if egui_pad::EguiPad::handle(ui.ctx(), egui_pad::Action::Back) { /* torna indietro */ }
 // ... UI normale, nessun codice specifico per il gamepad
 ```
 
@@ -219,7 +225,8 @@ Limiti noti:
       gilrs: si è scelto di restare multipiattaforma.
 - [ ] Prova manuale della vibrazione con un controller reale
 - [x] **Eventi di feedback per i suoni**: egui non ha suoni. egui-pad
-      espone `EguiPad::feedback` (spostato, ripetuto, attivato, indietro), con
+      espone `EguiPad::feedback` (spostato, ripetuto, attivato, indietro;
+      poi anche Menu, View, scheda precedente / successiva), con
       la sorgente (gamepad o tastiera). Stessa logica del feedback aptico, che
       ora li usa: si segue l'effetto, non il tasto. Per la tastiera: frecce e
       Tab (con la ripetizione del sistema), Invio e Spazio (non mentre si
@@ -229,8 +236,7 @@ Limiti noti:
       all'app: si è scelto di non includere una libreria audio.
 - [x] **Azioni per l'app**: `Menu` (Start), `View` (Select),
       `PreviousTab` / `NextTab` (LT / RT). egui-pad non dà loro nessun
-      comportamento: l'app le legge con `EguiPad::pressed`, come Back con
-      `back_pressed`. Rimappabili come le altre (`ButtonMap::BINDABLE`).
+      comportamento: l'app le gestisce con `EguiPad::handle`, come Back. Rimappabili come le altre (`ButtonMap::BINDABLE`).
       Sulla tastiera (`KeyMap`, configurabile, qualunque azione su tasto e
       modificatori): Alt + Sinistra / Destra per le schede, Alt + Su / Giù per
       lo scroll, Alt + Shift + Sinistra / Destra per lo scroll laterale.
@@ -245,9 +251,56 @@ Limiti noti:
       campi di testo anche multi-riga e password, menu con sottomenu, colore,
       griglia, striscia a scorrimento orizzontale, sezioni richiudibili,
       sezione disattivata, finestra flottante) e barra delle schede. Due test
-      la percorrono con Next e con Giù: nessun widget blocca il focus (lo
+      la percorrono con Next e con le frecce: nessun widget blocca il focus (lo
       slider verticale tiene Su / Giù per scelta di egui: si esce con
       Sinistra / Destra).
+- [x] **Navigazione spaziale riscritta** (`src/spatial.rs`), con le regole
+      delle interfacce TV (come `FocusFinder` di Android): un candidato deve
+      stare nella direzione; Sinistra / Destra restano sulla riga
+      (sovrapposizione verticale), saltano i disattivati e a fine riga non
+      si muovono, scegliendo il più vicino (distanza lungo la direzione pesata
+      13 volte quella laterale); Su / Giù vanno alla riga successiva (i
+      widget alla stessa altezza del più vicino nella direzione) e lì
+      scelgono quello in linea, altrimenti il più vicino di lato: un widget
+      in linea due righe più in là non batte mai la riga successiva (da High
+      in su si va a Subtitles, non al numero del volume). egui-pad
+      annulla lo spostamento di egui in `begin_pass` e sposta il focus in
+      `end_pass`, quando si sa se il widget ha usato la freccia (lo slider
+      la consuma). Popup: con un popup aperto la ricerca resta nel popup, e
+      ci entra dal widget che l'ha aperto.
+- [x] **Back chiude i popup** (combo, menu, colore) e ridà il focus al
+      widget che li ha aperti; all'app arriva solo se non c'era nulla da
+      chiudere.
+- [x] Test nella demo con i widget riconosciuti per etichetta
+      (`examples/demo/harness.rs`): i casi segnalati (da Medium in giù, il
+      pulsante disattivato, da Cherry in giù, l'uscita dallo slider
+      verticale), griglia, popup, e un giro di tutta la schermata con le
+      frecce.
+- [x] **Feedback anche per Start, Select, LT e RT**: eventi `Menu`, `View`,
+      `PreviousTab`, `NextTab` (anche da Alt + Sinistra / Destra), filtrabili
+      (`menu`, `view`, `tabs`) e con vibrazione (`Haptics::menu`, `view`,
+      `tab`, 2 passi di default). Come gli altri seguono l'effetto: l'app
+      gestisce l'azione con `EguiPad::handle`, che restituisce `true` una
+      volta sola e dà il feedback (al frame dopo, come per gli spostamenti);
+      se nessuno la gestisce (LT senza schede, Back nella schermata
+      principale) non c'è feedback. Vale anche per Back quando arriva
+      all'app; se chiude una modifica o un popup il feedback è immediato.
+      `EguiPad::pressed` e `EguiPad::back_pressed` sono stati tolti:
+      `handle` li sostituisce.
+- [x] **Gli slider tengono il focus**: in egui 0.38 non consumano le frecce
+      ma le bloccano con un filtro sul focus, che non si può leggere.
+      egui-pad li riconosce da come egui li disegna (sente il trascinamento
+      ma non il click, più lungo lungo il suo asse) e non sposta il focus
+      con le frecce del loro asse. Un widget alto accanto (lo slider
+      verticale) non conta più come "sotto": un candidato deve avere
+      entrambi i bordi oltre quelli del widget di partenza.
+- [x] **Suoni nella demo** (`examples/demo/sounds.rs`): un tono sintetizzato
+      per ogni evento di feedback, con rodio sul desktop e Web Audio nel
+      browser (dove partono solo dopo un click o un tasto). Interruttore
+      nella schermata Controls.
+- [x] **Fine riga**: LF ovunque, fissato da `.gitattributes`,
+      `rustfmt.toml` ed `.editorconfig`.
+- [ ] Prova manuale della nuova navigazione e dei suoni
 - [ ] Adattatori per altri framework sopra lo stesso core: rimandati finché
       non serve un framework preciso. Il core (`Action`, ripetizione, stick)
       e `GamepadInput` sono già indipendenti da egui.
@@ -264,6 +317,10 @@ Limiti noti:
   frecce, Tab e Invio in `RawInput`. Così si appoggia al comportamento
   pubblico di egui e funziona con qualsiasi integrazione.
 - **`Back` non diventa Escape**: Escape in egui toglie il focus.
+- **Navigazione spaziale nostra, non di egui**: le frecce arrivano comunque
+  a egui (gli slider le usano), ma lo spostamento di egui si annulla e il
+  bersaglio si sceglie a fine frame con la lista pubblica dei widget
+  (`WidgetRects`), negli stessi tempi in cui egui sposterebbe il suo.
 - **Il focus si dà dentro il frame, non con eventi**: ripristino e primo
   focus avvengono in `on_begin_pass`, dopo che egui ha letto le frecce. Così
   si può annullare lo spostamento (`move_focus(None)`) e si vede già il nuovo

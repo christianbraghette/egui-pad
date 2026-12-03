@@ -24,6 +24,12 @@ pub struct Haptics {
     pub activated: Option<Rumble>,
     /// Back was pressed.
     pub back: Option<Rumble>,
+    /// Menu (Start) was pressed.
+    pub menu: Option<Rumble>,
+    /// View (Select) was pressed.
+    pub view: Option<Rumble>,
+    /// Previous or next tab (LT / RT) was pressed.
+    pub tab: Option<Rumble>,
 }
 
 impl Default for Haptics {
@@ -35,6 +41,9 @@ impl Default for Haptics {
             repeated: Some(rumble.with_steps(1)),
             activated: Some(rumble.with_steps(3)),
             back: Some(rumble.with_steps(2)),
+            menu: Some(rumble.with_steps(2)),
+            view: Some(rumble.with_steps(2)),
+            tab: Some(rumble.with_steps(2)),
         }
     }
 }
@@ -54,6 +63,9 @@ impl Haptics {
                 Feedback::Repeated => self.repeated,
                 Feedback::Activated => self.activated,
                 Feedback::Back => self.back,
+                Feedback::Menu => self.menu,
+                Feedback::View => self.view,
+                Feedback::PreviousTab | Feedback::NextTab => self.tab,
             })
     }
 }
@@ -71,6 +83,9 @@ mod tests {
         assert_eq!(steps(haptics.repeated), 1);
         assert_eq!(steps(haptics.activated), 3);
         assert_eq!(steps(haptics.back), 2);
+        assert_eq!(steps(haptics.menu), 2);
+        assert_eq!(steps(haptics.view), 2);
+        assert_eq!(steps(haptics.tab), 2);
     }
 
     #[test]
