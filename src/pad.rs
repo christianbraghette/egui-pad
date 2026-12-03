@@ -5,7 +5,7 @@ use egui::{Context, FullOutput, RawInput, Ui, plugin::Plugin};
 
 use crate::{Action, ActionInjector, FocusPolicy, InjectorConfig, InputModality};
 #[cfg(feature = "gilrs")]
-use crate::{GamepadConfig, GamepadInput, gilrs::Button};
+use crate::{GamepadConfig, GamepadInput, Rumble, gilrs::Button};
 
 /// Configuration for [`EguiPad`].
 #[derive(Clone, Debug, PartialEq)]
@@ -154,6 +154,14 @@ impl EguiPad {
     /// Whether at least one gamepad is connected.
     pub fn gamepad_connected(ctx: &Context) -> bool {
         Self::with(ctx, |pad| pad.gamepad().any_connected())
+    }
+
+    /// Vibrates the gamepad used most recently, e.g. to confirm an action
+    /// or signal an error. Returns `false` if no connected gamepad can
+    /// vibrate (or egui-pad is not installed). To confirm every Activate,
+    /// set [`GamepadConfig::activate_rumble`] instead.
+    pub fn rumble(ctx: &Context, rumble: Rumble) -> bool {
+        Self::with(ctx, |pad| pad.gamepad().rumble(rumble))
     }
 
     /// Starts waiting for a gamepad button, for a "press a button to bind"

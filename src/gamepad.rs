@@ -1,4 +1,9 @@
-use gilrs::{Axis, Button, EventType, Gilrs};
+use std::time::Duration;
+
+use gilrs::{
+    Axis, Button, EventType, GamepadId, Gilrs,
+    ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat, Replay, Ticks},
+};
 
 use crate::{
     Action, Direction, DirectionalRepeat, RepeatConfig, StickConfig, stick::stick_direction,
@@ -67,6 +72,63 @@ impl ButtonMap {
     }
 }
 
+/// A short vibration of the gamepad (force feedback).
+///
+/// Gamepads have a strong (low frequency) and a weak (high frequency) motor;
+/// each strength goes from 0 to 1. Not every gamepad or platform supports
+/// vibration: where it does not, nothing happens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
+pub struct Rumble {
+    pub strong: f32,
+    pub weak: f32,
+    pub duration: Duration,
+}
+
+impl Default for Rumble {
+    /// A light tick, suitable as a confirmation.
+    fn default() -> Self {
+        Self {
+            strong: 0.0,
+            weak: 0.5,
+            duration: Duration::from_millis(60),
+        }
+    }
+}
+
+impl Rumble {
+    fn ticks(&self) -> Ticks {
+        Ticks::from_ms(self.duration.as_millis().try_into().unwrap_or(u32::MAX))
+    }
+
+    fn base_effects(&self) -> impl Iterator<Item = BaseEffect> {
+        let play_for = self.ticks();
+        [
+            BaseEffectType::Strong {
+                magnitude: magnitude(self.strong),
+            },
+            BaseEffectType::Weak {
+                magnitude: magnitude(self.weak),
+            },
+        ]
+        .into_iter()
+        .map(move |kind| BaseEffect {
+            kind,
+            scheduling: Replay {
+                play_for,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    }
+}
+
+/// A motor strength from 0 to 1 as a gilrs magnitude.
+fn magnitude(strength: f32) -> u16 {
+    (strength.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16
+}
+
 /// Configuration for [`GamepadInput`].
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -83,6 +145,9 @@ pub struct GamepadConfig {
     pub right_stick_scrolls: bool,
     /// Pace of scroll steps while the right stick is held.
     pub scroll_repeat: RepeatConfig,
+    /// A vibration to confirm each Activate pressed on the gamepad. Off by
+    /// default.
+    pub activate_rumble: Option<Rumble>,
 }
 
 impl Default for GamepadConfig {
@@ -97,6 +162,7 @@ impl Default for GamepadConfig {
                 initial_delay: 0.15,
                 interval: 0.1,
             },
+            activate_rumble: None,
         }
     }
 }
@@ -131,6 +197,11 @@ pub struct GamepadInput {
     left_stick: Option<Direction>,
     right_stick: Option<Direction>,
     capture: Capture,
+    /// The gamepad that sent the most recent input: the one to vibrate.
+    last_used: Option<GamepadId>,
+    /// The vibration playing, kept alive until it ends: gilrs stops an
+    /// effect when it is dropped.
+    rumble: Option<Effect>,
 }
 
 impl GamepadInput {
@@ -145,6 +216,8 @@ impl GamepadInput {
             left_stick: None,
             right_stick: None,
             capture: Capture::Off,
+            last_used: None,
+            rumble: None,
         }
     }
 
@@ -199,6 +272,40 @@ impl GamepadInput {
         }
     }
 
+    /// Vibrates the gamepad used most recently (or, before any input, every
+    /// connected gamepad that can vibrate), replacing any vibration still
+    /// playing. Returns `false` if no gamepad could vibrate.
+    pub fn rumble(&mut self, rumble: Rumble) -> bool {
+        let Some(gilrs) = self.gilrs.as_mut() else {
+            return false;
+        };
+        let targets: Vec<GamepadId> = gilrs
+            .gamepads()
+            .filter(|(id, gamepad)| {
+                gamepad.is_ff_supported() && self.last_used.is_none_or(|last| last == *id)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        if targets.is_empty() {
+            return false;
+        }
+        let mut builder = EffectBuilder::new();
+        for effect in rumble.base_effects() {
+            builder.add_effect(effect);
+        }
+        let effect = builder
+            .gamepads(&targets)
+            .repeat(Repeat::For(rumble.ticks()))
+            .finish(gilrs);
+        match effect {
+            Ok(effect) if effect.play().is_ok() => {
+                self.rumble = Some(effect);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Reads pending gamepad input at time `now` (seconds, any monotonic
     /// clock) and appends the resulting actions to `out`.
     pub fn poll(&mut self, now: f64, out: &mut Vec<Action>) {
@@ -210,7 +317,14 @@ impl GamepadInput {
         // never lost. The D-pad press is remembered for the same reason.
         let mut tapped = None;
         let capturing = self.capture == Capture::Waiting;
+        let mut activated = false;
         while let Some(event) = gilrs.next_event() {
+            if matches!(
+                event.event,
+                EventType::ButtonPressed(..) | EventType::AxisChanged(..)
+            ) {
+                self.last_used = Some(event.id);
+            }
             let EventType::ButtonPressed(button, _) = event.event else {
                 continue;
             };
@@ -221,9 +335,16 @@ impl GamepadInput {
             } else if let Some(direction) = dpad_direction(button) {
                 tapped = Some(direction);
             } else if let Some(action) = self.config.buttons.action_for(button) {
+                activated |= action == Action::Activate;
                 out.push(action);
             }
         }
+        if activated && let Some(rumble) = self.config.activate_rumble {
+            self.rumble(rumble);
+        }
+        let Some(gilrs) = self.gilrs.as_mut() else {
+            return;
+        };
 
         // Held directions come from the current state, for auto-repeat.
         let mut dpad = None;
@@ -319,6 +440,34 @@ mod tests {
     fn dpad_buttons_are_directions() {
         assert_eq!(dpad_direction(Button::DPadLeft), Some(Direction::Left));
         assert_eq!(dpad_direction(Button::South), None);
+    }
+
+    #[test]
+    fn rumble_strength_is_clamped() {
+        assert_eq!(magnitude(0.0), 0);
+        assert_eq!(magnitude(1.0), u16::MAX);
+        assert_eq!(magnitude(2.0), u16::MAX);
+        assert_eq!(magnitude(-1.0), 0);
+        assert_eq!(magnitude(0.5), 32768);
+    }
+
+    #[test]
+    fn rumble_plays_both_motors_for_its_duration() {
+        let rumble = Rumble {
+            strong: 1.0,
+            weak: 0.0,
+            duration: Duration::from_millis(200),
+        };
+        let effects: Vec<_> = rumble.base_effects().collect();
+        assert_eq!(effects.len(), 2);
+        assert_eq!(
+            effects[0].kind,
+            BaseEffectType::Strong {
+                magnitude: u16::MAX
+            }
+        );
+        assert_eq!(effects[1].kind, BaseEffectType::Weak { magnitude: 0 });
+        assert!(effects.iter().all(|e| e.scheduling.play_for == Ticks::from_ms(200)));
     }
 
     #[test]

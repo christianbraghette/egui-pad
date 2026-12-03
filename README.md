@@ -14,7 +14,8 @@ couch-friendly, TV-style UI.
 - **Gamepad support** through [gilrs](https://gitlab.com/gilrs-project/gilrs):
   D-pad and left stick to move (with auto-repeat while held), A to activate,
   B to go back, LB / RB for previous / next, right stick to scroll.
-  Buttons can be remapped at runtime.
+  Buttons can be remapped at runtime, and the gamepad can vibrate to confirm
+  actions.
 - **Focus that is never lost**
   - Optionally focused from the very first frame, for keyboard- and
     gamepad-first UIs.
@@ -136,6 +137,23 @@ if let Some(button) = EguiPad::take_captured_button(ctx) {
 
 While capturing, gamepad input does nothing else.
 
+### Vibration
+
+```rust
+// A light tick on every Activate pressed on the gamepad:
+config.gamepad.activate_rumble = Some(egui_pad::Rumble::default());
+
+// Or whenever the app wants, e.g. on an error:
+EguiPad::rumble(ctx, egui_pad::Rumble {
+    strong: 0.8,
+    weak: 0.8,
+    duration: std::time::Duration::from_millis(300),
+});
+```
+
+The gamepad used most recently vibrates. Where vibration is not supported
+(some gamepads, the web), nothing happens and `rumble` returns `false`.
+
 ## Cargo features
 
 | Feature | Default | What it enables |
@@ -179,8 +197,10 @@ cargo run --example demo -- --pointer-first # focus on first arrow press
 ```
 
 The demo has buttons, a text field, a slider, checkboxes, a scrolling list,
-a modal dialog and a button-remapping screen. None of its UI code is
-gamepad-specific.
+a modal dialog and a controls screen (button remapping, vibration). None of
+its UI code is gamepad-specific.
+
+It also runs in the browser: see [web/README.md](web/README.md).
 
 ## Development
 

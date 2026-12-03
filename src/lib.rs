@@ -11,7 +11,8 @@
 //!
 //! - **Gamepad input** through [gilrs](https://docs.rs/gilrs): D-pad and left
 //!   stick to move (with auto-repeat), A to activate, B to go back, LB / RB
-//!   for previous / next, right stick to scroll.
+//!   for previous / next, right stick to scroll. Optional vibration
+//!   ([`Rumble`]) to confirm actions.
 //! - **Focus that is never lost**: it can be there from the first frame
 //!   ([`FocusPolicy::Always`]); it comes back to where it was after a dialog
 //!   closes or a screen changes; it moves into modal dialogs and stays there.
@@ -91,7 +92,8 @@
 //!   [`egui::Ui::push_id`] for exact restoration.
 //! - Whether the operating system shows its on-screen keyboard is up to the
 //!   operating system; on desktop it usually does not.
-//! - Android and iOS are out of scope.
+//! - Android and iOS are out of scope. On the web, gamepads work (through
+//!   the browser's Gamepad API) but vibration does not.
 
 mod action;
 mod repeat;
@@ -104,7 +106,7 @@ pub use stick::{StickConfig, stick_direction};
 #[cfg(feature = "gilrs")]
 mod gamepad;
 #[cfg(feature = "gilrs")]
-pub use gamepad::{ButtonMap, GamepadConfig, GamepadInput};
+pub use gamepad::{ButtonMap, GamepadConfig, GamepadInput, Rumble};
 #[cfg(feature = "gilrs")]
 pub use gilrs;
 

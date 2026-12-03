@@ -122,7 +122,7 @@ Nota: un plugin egui deve essere `Send + Sync`, ma gilrs su Windows non è
       lista scorrevole su una seconda schermata, gestione di `Back`
 - [x] `cargo test` e `cargo clippy` puliti con ogni combinazione di feature
       (i test dell'adattatore eseguono egui davvero, senza finestra)
-- [ ] Prova manuale con un controller reale su Windows, Linux e macOS
+- [x] Prova manuale con un controller reale
 
 ### Fase 2 — Esperienza d'uso (completata)
 
@@ -173,7 +173,7 @@ Limiti noti:
 - La tastiera a schermo del sistema operativo non è garantita su desktop:
   egui-pad la lascia chiedere solo durante la modifica, ma se compare dipende
   dal sistema (su Windows di solito solo in modalità tablet). Per un'app da
-  usare col gamepad serve una tastiera virtuale propria (candidata fase 3).
+  usare col gamepad serve una tastiera virtuale propria (fase 4).
 - Un `DragValue` mai modificato prima viene riconosciuto come campo di testo
   solo dal secondo frame in cui ha il focus: per un frame può comparire il
   cursore (la richiesta di input di testo viene comunque bloccata).
@@ -182,10 +182,25 @@ Limiti noti:
 
 ### Fase 3 — Estensione
 
-- Verifica su web (gilrs supporta wasm tramite la Gamepad API del browser)
+- [x] **Web**: la libreria compila per `wasm32-unknown-unknown` (il tempo
+      arriva da egui, nessun `Instant`). La demo gira anche nel browser
+      (`web/index.html`, istruzioni in `web/README.md`). Nel browser il
+      gamepad compare solo dopo la prima pressione di un tasto (regola della
+      Gamepad API).
+- [ ] Prova manuale della demo web con un controller reale
+- [x] **Vibrazione**: `Rumble` (motore forte e debole, durata),
+      `EguiPad::rumble` per l'app e `GamepadConfig::activate_rumble` per
+      confermare ogni Activate (spento di default). Vibra il gamepad usato per
+      ultimo. Non disponibile sul web (gilrs non la supporta su wasm) e su
+      gamepad senza force feedback: `rumble` restituisce `false`.
+- [ ] Prova manuale della vibrazione con un controller reale
+- [ ] Adattatori per altri framework sopra lo stesso core: rimandati finché
+      non serve un framework preciso. Il core (`Action`, ripetizione, stick)
+      e `GamepadInput` sono già indipendenti da egui.
+
+### Fase 4 — Tastiera virtuale
+
 - Tastiera virtuale navigabile col gamepad, mostrata quando `is_editing_text`
-- Vibrazione (force feedback) come conferma opzionale
-- Adattatori per altri framework sopra lo stesso core
 
 ## Decisioni prese
 

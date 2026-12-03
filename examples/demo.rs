@@ -11,24 +11,63 @@
 //!
 //! Text fields work like on a TV: focusing one does not edit it. A / Enter
 //! (or typing) starts editing, B / Escape stops it.
+//!
+//! In the browser: see `web/README.md`. Add `?pointer-first` to the URL for
+//! the pointer-first variant.
 
 use eframe::egui;
-use egui_pad::{Action, EguiPad, InputModality, PadConfig, gilrs::Button};
+use egui_pad::{Action, EguiPad, InputModality, PadConfig, Rumble, gilrs::Button};
 
-fn main() -> eframe::Result {
-    let config = if std::env::args().any(|a| a == "--pointer-first") {
+fn config(pointer_first: bool) -> PadConfig {
+    if pointer_first {
         PadConfig::default()
     } else {
         PadConfig::directional_first()
-    };
+    }
+}
+
+fn app_creator(config: PadConfig) -> eframe::AppCreator<'static> {
+    Box::new(move |cc| {
+        EguiPad::install(&cc.egui_ctx, config);
+        Ok(Box::new(Demo::default()))
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() -> eframe::Result {
+    let pointer_first = std::env::args().any(|a| a == "--pointer-first");
     eframe::run_native(
         "egui-pad demo",
         eframe::NativeOptions::default(),
-        Box::new(|cc| {
-            EguiPad::install(&cc.egui_ctx, config);
-            Ok(Box::new(Demo::default()))
-        }),
+        app_creator(config(pointer_first)),
     )
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use eframe::wasm_bindgen::JsCast as _;
+
+    let window = web_sys::window().expect("no window");
+    let pointer_first = window
+        .location()
+        .search()
+        .is_ok_and(|query| query.contains("pointer-first"));
+    let canvas = window
+        .document()
+        .and_then(|document| document.get_element_by_id("demo"))
+        .and_then(|element| element.dyn_into::<web_sys::HtmlCanvasElement>().ok())
+        .expect("no <canvas id=\"demo\"> in the page");
+
+    wasm_bindgen_futures::spawn_local(async move {
+        eframe::WebRunner::new()
+            .start(
+                canvas,
+                eframe::WebOptions::default(),
+                app_creator(config(pointer_first)),
+            )
+            .await
+            .expect("failed to start the demo");
+    });
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Hash)]
@@ -49,6 +88,8 @@ struct Demo {
     confirm_reset: bool,
     /// The action waiting for a gamepad button on the Controls screen.
     binding: Option<Action>,
+    /// The result of the last vibration test.
+    vibration: Option<&'static str>,
 }
 
 impl Default for Demo {
@@ -62,6 +103,7 @@ impl Default for Demo {
             player_name: "Player 1".to_owned(),
             confirm_reset: false,
             binding: None,
+            vibration: None,
         }
     }
 }
@@ -240,6 +282,29 @@ impl Demo {
         if self.binding.is_some() && ui.button("Cancel").clicked() {
             self.binding = None;
             EguiPad::cancel_button_capture(&ctx);
+        }
+
+        ui.add_space(8.0);
+        let mut vibrate = config.gamepad.activate_rumble.is_some();
+        if ui.checkbox(&mut vibrate, "Vibrate on Activate").changed() {
+            let mut config = config.clone();
+            config.gamepad.activate_rumble = vibrate.then(Rumble::default);
+            EguiPad::set_config(&ctx, config);
+        }
+        if ui.button("Test vibration").clicked() {
+            let rumble = Rumble {
+                strong: 0.8,
+                weak: 0.8,
+                duration: std::time::Duration::from_millis(300),
+            };
+            self.vibration = Some(if EguiPad::rumble(&ctx, rumble) {
+                "Vibrating."
+            } else {
+                "No connected gamepad can vibrate."
+            });
+        }
+        if let Some(message) = self.vibration {
+            ui.label(message);
         }
     }
 }

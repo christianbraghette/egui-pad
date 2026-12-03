@@ -29,5 +29,9 @@ serde_json = "1.0.154"
 name = "demo"
 required-features = ["egui", "gilrs"]
 
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-futures = "0.4.80"
+web-sys = { version = "0.3.107", features = ["Window", "Document", "Location", "HtmlCanvasElement"] }
+
 [package.metadata.docs.rs]
 all-features = true
