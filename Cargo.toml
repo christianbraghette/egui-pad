@@ -17,9 +17,7 @@ serde = { version = "1", features = ["derive"], optional = true }
 
 [features]
 default = ["egui", "gilrs"]
-# The text-field styling uses egui's widget theme API, which egui only
-# makes public with its `experimental` feature.
-egui = ["dep:egui", "egui/experimental"]
+egui = ["dep:egui"]
 gilrs = ["dep:gilrs"]
 serde = ["dep:serde", "egui?/serde", "gilrs?/serde-serialize"]
 

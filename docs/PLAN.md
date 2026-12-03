@@ -67,7 +67,6 @@ modo nativo e su entrambi egui è ancora debole.
 | `src/stick.rs` | — | Conversione stick analogico → direzione, con zona morta e isteresi |
 | `src/gamepad.rs` | `gilrs` | `GamepadInput`: legge gilrs e produce `Action` |
 | `src/egui_adapter.rs` | `egui` | `ActionInjector`: applica le `Action` a egui, politica del focus, ripristino, modali |
-| `src/text_field_style.rs` | `egui` | Stile dei campi di testo: aspetto da pulsante finché non sono in modifica |
 | `src/pad.rs` | `egui` (gamepad con `gilrs`) | `EguiPad`: il plugin, integrazione in una riga |
 
 Il core non dipende né da egui né da gilrs: in futuro può alimentare
@@ -159,12 +158,12 @@ Nota: un plugin egui deve essere `Send + Sync`, ma gilrs su Windows non è
       (`DragValue`), che in egui entra in modifica appena riceve il focus.
       `EguiPad::is_editing_text` dice all'app quando mostrare una propria
       tastiera virtuale.
-- [x] **Stato di modifica visibile**: un campo di testo non in modifica (con o
-      senza focus) ha lo sfondo dei pulsanti del tema
-      (`widgets.inactive.weak_bg_fill`, `hovered` col mouse sopra); solo in
-      modifica prende lo sfondo dei campi (`text_edit_bg_color()`). Bordo di
-      focus, testo e suggerimento restano quelli di egui. Nessun colore fisso.
-      Disattivabile con `PadConfig::style_text_fields`.
+- [x] ~~Stato di modifica visibile~~ (provato e tolto): sfondo da pulsante per
+      i campi non in modifica. In egui 0.38 si può fare per singolo campo solo
+      sostituendo il fornitore di stile dei `TextEdit` (API sperimentale),
+      che rimpiazzerebbe anche un eventuale tema dell'app. Si è scelto di non
+      toccare l'aspetto: i campi restano come in egui. Da riprendere se egui
+      offrirà un modo per cambiare solo i colori.
 
 Limiti noti:
 
@@ -205,13 +204,6 @@ Limiti noti:
   tratto nello stile (ripristinato all'ingresso in modifica). Non si può
   dire a egui che la finestra non è attiva: `Response::has_focus` lo
   controlla e il campo perderebbe la sua evidenziazione di focus.
-- **Stile dei campi tramite il sistema di temi di egui**: egui-pad registra
-  un `StyleProvider<TextEditStyle>` che parte da `DefaultStyle` e cambia solo
-  lo sfondo. Richiede la feature `experimental` di egui (attivata dalla
-  feature `egui` di egui-pad): è l'unico modo di farlo per tutti i campi
-  senza codice nell'app. Sostituisce lo stile `TextEdit` registrato prima;
-  un'app con un proprio tema per `TextEdit` deve disattivare l'opzione (o
-  registrare il suo dopo `EguiPad::install`).
 - **Scroll tramite AccessKit**: egui gestisce le richieste AccessKit per ogni
   widget, anche senza screen reader. Mirandole al widget con il focus si fa
   scorrere esattamente l'area che lo contiene.

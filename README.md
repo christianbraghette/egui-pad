@@ -24,8 +24,7 @@ couch-friendly, TV-style UI.
   - Modal dialogs pull the focus in and keep it there.
 - **Text fields that work like on a TV**: focusing a field does not start
   editing it, so the arrows keep moving the focus. Activate starts editing,
-  Back stops it. A field looks like a button until it is being edited, with
-  colours taken from your egui theme.
+  Back stops it.
 - **Scrolling that follows the focus** inside scroll areas.
 - **Mouse and touch keep working exactly as in egui.** egui-pad tracks which
   kind of device is in use and only steps in for keyboard and gamepad.
@@ -98,10 +97,8 @@ With keyboard or gamepad, a text field (or the number box of a slider or
    appears and the arrows move it. B, Escape or A again leave editing and keep
    the focus on the field.
 
-Until it is being edited, a field uses your theme's button background
-(`widgets.inactive.weak_bg_fill`, `hovered` under the mouse). While edited it
-uses the theme's text-field background (`text_edit_bg_color()`). A click or a
-tap edits at once, as in plain egui.
+The field keeps egui's own look in both states: while focused it shows
+egui's focus highlight. A click or a tap edits at once, as in plain egui.
 
 `EguiPad::is_editing_text(ctx)` tells you when to show an on-screen keyboard
 of your own. Whether the operating system shows one is up to the system; on
@@ -116,7 +113,6 @@ let mut config = PadConfig::directional_first();
 config.gamepad.left_stick_navigates = false;
 config.gamepad.repeat.interval = 0.1; // seconds between repeated steps
 config.injector.scroll_to_focus = true;
-config.style_text_fields = true;
 EguiPad::install(&ctx, config);
 ```
 
@@ -144,31 +140,12 @@ While capturing, gamepad input does nothing else.
 
 | Feature | Default | What it enables |
 |---|---|---|
-| `egui`  | yes | The `EguiPad` plugin and `ActionInjector`. Enables egui's `experimental` feature (see below). |
+| `egui`  | yes | The `EguiPad` plugin and `ActionInjector`. |
 | `gilrs` | yes | Gamepad input. Without it, `EguiPad` improves keyboard navigation only. |
 | `serde` | no  | Serialisation of every configuration type. |
 
 With no features, only the device-independent core is built (`Action`,
 auto-repeat, stick handling), ready to drive other UI libraries.
-
-### Why egui's `experimental` feature
-
-To make text fields look like buttons until they are edited, egui-pad
-restyles every `TextEdit` through egui's per-widget theme API
-(`Context::add_widget_theme`). That is the only way to restyle all fields
-without changing app code. egui only exposes this API with its
-`experimental` feature, which signals that it may change in a future egui
-release.
-
-What this means for you:
-
-- Turning the feature on only makes more of egui's API public. It does not
-  change how egui behaves.
-- egui-pad targets a single egui version (currently 0.38) and adapts to such
-  changes when it moves to a new one.
-- If your app registers its own `TextEdit` theme, set
-  `PadConfig::style_text_fields` to `false` so the two do not overwrite each
-  other.
 
 ## Using the parts on their own
 

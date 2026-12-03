@@ -3,12 +3,7 @@ use std::{sync::Mutex, time::Duration};
 
 use egui::{Context, FullOutput, RawInput, Ui, plugin::Plugin};
 
-use egui::widget_style::TextEditStyle;
-
-use crate::{
-    Action, ActionInjector, FocusPolicy, InjectorConfig, InputModality,
-    text_field_style::TvTextFields,
-};
+use crate::{Action, ActionInjector, FocusPolicy, InjectorConfig, InputModality};
 #[cfg(feature = "gilrs")]
 use crate::{GamepadConfig, GamepadInput, gilrs::Button};
 
@@ -18,11 +13,6 @@ use crate::{GamepadConfig, GamepadInput, gilrs::Button};
 #[cfg_attr(feature = "serde", serde(default))]
 pub struct PadConfig {
     pub injector: InjectorConfig,
-    /// Text fields look like buttons (the theme's button background) until
-    /// they are being edited, when they get the theme's text-field
-    /// background. Makes "focused" and "editing" easy to tell apart.
-    /// Turn off if the app registers its own `TextEdit` widget theme.
-    pub style_text_fields: bool,
     #[cfg(feature = "gilrs")]
     pub gamepad: GamepadConfig,
     /// How often to poll while a gamepad is connected. Gamepad input does not
@@ -41,7 +31,6 @@ impl Default for PadConfig {
     fn default() -> Self {
         Self {
             injector: InjectorConfig::default(),
-            style_text_fields: true,
             #[cfg(feature = "gilrs")]
             gamepad: GamepadConfig::default(),
             #[cfg(feature = "gilrs")]
@@ -106,14 +95,6 @@ impl EguiPad {
     /// Registers egui-pad on `ctx`. Call once, e.g. in the eframe app creator.
     pub fn install(ctx: &Context, config: PadConfig) {
         ctx.add_plugin(Self::new(config));
-        ctx.add_widget_theme::<TextEditStyle>(TvTextFields);
-    }
-
-    /// Whether text-field styling is on, and whether a field is being edited.
-    pub(crate) fn text_field_state(ctx: &Context) -> (bool, bool) {
-        Self::with(ctx, |pad| {
-            (pad.config.style_text_fields, pad.injector.is_editing_text())
-        })
     }
 
     fn with<R: Default>(ctx: &Context, f: impl FnOnce(&mut Self) -> R) -> R {
@@ -251,90 +232,15 @@ mod tests {
     use super::*;
     use egui::{Id, Pos2, Rect, vec2};
 
-    /// Runs one pass and returns what it painted.
-    fn run(ctx: &Context, ui_fn: impl FnMut(&mut Ui)) -> Vec<egui::epaint::ClippedShape> {
+    fn run(ctx: &Context, ui_fn: impl FnMut(&mut Ui)) {
         let raw = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))),
             focused: true,
             ..Default::default()
         };
-        let mut output = ctx.run_ui(raw, ui_fn);
-        let shapes = std::mem::take(&mut output.shapes);
-        output.drop_without_applying_deltas();
-        shapes
+        ctx.run_ui(raw, ui_fn).drop_without_applying_deltas();
     }
 
-    /// The background painted for the frame at `rect`.
-    fn fill_at(shapes: &[egui::epaint::ClippedShape], rect: Rect) -> Option<egui::Color32> {
-        fn find(shape: &egui::Shape, rect: Rect) -> Option<egui::Color32> {
-            match shape {
-                egui::Shape::Rect(r) if (r.rect.min - rect.min).length() < 2.0
-                    && (r.rect.max - rect.max).length() < 2.0 =>
-                {
-                    Some(r.fill)
-                }
-                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, rect)),
-                _ => None,
-            }
-        }
-        shapes.iter().find_map(|c| find(&c.shape, rect))
-    }
-
-    /// Runs `action` (if any), then a few idle passes, and returns the
-    /// background of the text field.
-    fn field_fill(ctx: &Context, text: &mut String, action: Option<Action>) -> egui::Color32 {
-        if let Some(action) = action {
-            EguiPad::push_action(ctx, action);
-        }
-        let mut field = Rect::NOTHING;
-        let mut shapes = Vec::new();
-        for _ in 0..4 {
-            shapes = run(ctx, |ui| {
-                let _ = ui.button("Button");
-                field = ui.text_edit_singleline(text).rect;
-            });
-        }
-        fill_at(&shapes, field).expect("the field paints a frame")
-    }
-
-    #[test]
-    fn text_fields_look_like_buttons_until_edited() {
-        let ctx = Context::default();
-        EguiPad::install(&ctx, PadConfig::default());
-        let visuals = ctx.global_style().visuals.clone();
-        let button_bg = visuals.widgets.inactive.weak_bg_fill;
-        let field_bg = visuals.text_edit_bg_color();
-        assert_ne!(button_bg, field_bg, "the theme tells them apart");
-
-        let mut text = String::from("hello");
-        let down = Some(Action::Navigate(crate::Direction::Down));
-        assert_eq!(field_fill(&ctx, &mut text, None), button_bg, "idle");
-        field_fill(&ctx, &mut text, down);
-        assert_eq!(field_fill(&ctx, &mut text, down), button_bg, "focused, not editing");
-        assert!(ctx.text_edit_focused());
-        assert_eq!(
-            field_fill(&ctx, &mut text, Some(Action::Activate)),
-            field_bg,
-            "editing"
-        );
-        assert_eq!(
-            field_fill(&ctx, &mut text, Some(Action::Back)),
-            button_bg,
-            "editing closed"
-        );
-    }
-
-    #[test]
-    fn text_field_styling_can_be_turned_off() {
-        let ctx = Context::default();
-        let config = PadConfig {
-            style_text_fields: false,
-            ..PadConfig::default()
-        };
-        EguiPad::install(&ctx, config);
-        let field_bg = ctx.global_style().visuals.text_edit_bg_color();
-        assert_eq!(field_fill(&ctx, &mut String::new(), None), field_bg);
-    }
 
     #[test]
     fn directional_first_plugin_focuses_from_the_first_frame() {

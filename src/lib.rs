@@ -17,8 +17,7 @@
 //!   closes or a screen changes; it moves into modal dialogs and stays there.
 //! - **Text fields that work like on a TV**: focusing a field does not edit
 //!   it, so the arrows keep moving the focus. Activate (or typing) starts
-//!   editing; Back stops it. While not edited, a field looks like a button;
-//!   only while edited does it get the text-field background.
+//!   editing; Back stops it.
 //! - **Scrolling that follows the focus** inside [`egui::ScrollArea`]s.
 //!
 //! ## Quick start
@@ -76,25 +75,13 @@
 //!
 //! ## Cargo features
 //!
-//! - `egui` (default): the [`EguiPad`] plugin and [`ActionInjector`]. It
-//!   enables egui's own `experimental` feature, see below.
+//! - `egui` (default): the [`EguiPad`] plugin and [`ActionInjector`].
 //! - `gilrs` (default): [`GamepadInput`]. Without it, [`EguiPad`] still
 //!   improves keyboard navigation.
 //! - `serde`: serialisation of every configuration type, e.g. to save
 //!   remapped buttons. Missing fields take their default value.
 //!
 //! With no features, only the device-independent core is built.
-//!
-//! ### Why egui's `experimental` feature
-//!
-//! The text-field look (button background until edited) is applied to every
-//! `TextEdit` through egui's per-widget theme API (`Context::add_widget_theme`),
-//! the only way to restyle all fields without changing app code. egui only
-//! makes that API public with its `experimental` feature, which means it may
-//! change in a future egui release; egui-pad targets one egui version (0.38)
-//! and follows such changes. Enabling the feature only makes more of egui's
-//! API public: it changes nothing in how egui behaves. If your app registers
-//! its own `TextEdit` theme, set [`PadConfig::style_text_fields`] to `false`.
 //!
 //! ## Limitations
 //!
@@ -125,9 +112,6 @@ pub use gilrs;
 mod egui_adapter;
 #[cfg(feature = "egui")]
 pub use egui_adapter::{ActionInjector, FocusPolicy, InjectorConfig, InputModality};
-
-#[cfg(feature = "egui")]
-mod text_field_style;
 
 #[cfg(feature = "egui")]
 mod pad;
