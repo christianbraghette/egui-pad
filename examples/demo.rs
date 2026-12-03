@@ -31,7 +31,7 @@ fn main() -> eframe::Result {
     )
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Hash)]
 enum Screen {
     #[default]
     Main,
@@ -95,10 +95,14 @@ impl eframe::App for Demo {
             ui.label(format!("Input: {device} · {pad}{editing}"));
         });
 
-        egui::CentralPanel::default().show(ui, |ui| match self.screen {
-            Screen::Main => self.main_screen(ui),
-            Screen::Library => self.library_screen(ui),
-            Screen::Controls => self.controls_screen(ui),
+        // Each screen gets its own id scope, so that the focus can return to
+        // the exact widget it left when coming back to a screen.
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.push_id(self.screen, |ui| match self.screen {
+                Screen::Main => self.main_screen(ui),
+                Screen::Library => self.library_screen(ui),
+                Screen::Controls => self.controls_screen(ui),
+            });
         });
 
         if self.confirm_reset {

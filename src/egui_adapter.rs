@@ -443,10 +443,16 @@ impl ActionInjector {
 }
 
 /// Whether `id` was on screen in the last pass and can take the focus now
-/// (enabled, and not behind a modal).
+/// (focusable, enabled, and not behind a modal).
+///
+/// Focusable matters because automatic ids depend on position: after a
+/// screen change, a remembered id may belong to a label, which egui refuses
+/// to focus.
 fn is_reachable(ctx: &Context, id: Id) -> bool {
     ctx.read_response(id).is_some_and(|response| {
-        response.enabled() && ctx.memory(|m| m.allows_interaction(response.layer_id))
+        response.sense.is_focusable()
+            && response.enabled()
+            && ctx.memory(|m| m.allows_interaction(response.layer_id))
     })
 }
 
@@ -779,6 +785,19 @@ mod tests {
         // Back to a: the focus returns where it was, not to the top.
         h.idle(|ui| screen(ui, "a"));
         assert_eq!(h.focused(), Some(a[1]));
+    }
+
+    #[test]
+    fn focus_is_not_restored_to_a_label_that_reuses_an_id() {
+        // Without `push_id`, the label of screen b gets the automatic id the
+        // button of screen a had.
+        let mut h = Harness::always();
+        let a = h.idle(|ui| ui.button("a").id);
+        assert_eq!(h.focused(), Some(a));
+
+        let [label, button] = h.idle(|ui| [ui.label("b").id, ui.button("b").id]);
+        assert_eq!(label, a, "the test needs the ids to collide");
+        assert_eq!(h.focused(), Some(button));
     }
 
     #[test]
