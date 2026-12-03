@@ -27,6 +27,9 @@ serde_json = "1.0.154"
 
 [[example]]
 name = "demo"
+path = "examples/demo/main.rs"
+# Its tests walk the Widgets screen: run them with the crate's own.
+test = true
 required-features = ["egui", "gilrs"]
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

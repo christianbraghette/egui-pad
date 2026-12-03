@@ -128,7 +128,7 @@ Nota: un plugin egui deve essere `Send + Sync`, ma gilrs su Windows non è
       focus solo quando si naviga da tastiera o gamepad, `Back`
 - [x] `EguiPad` come plugin egui: installazione in una riga, repaint periodico
       con gamepad collegato (16 ms) e controllo dei nuovi gamepad (1 s)
-- [x] Esempio eframe `examples/demo.rs`: pulsanti, slider, checkbox, radio,
+- [x] Esempio eframe `examples/demo/`: pulsanti, slider, checkbox, radio,
       lista scorrevole su una seconda schermata, gestione di `Back`
 - [x] `cargo test` e `cargo clippy` puliti con ogni combinazione di feature
       (i test dell'adattatore eseguono egui davvero, senza finestra)
@@ -240,6 +240,14 @@ Limiti noti:
       o Ctrl + frecce spostano il cursore di una parola); tenerle premute
       ripete solo lo scroll. Nella demo: LT / RT cambiano schermata, Start apre un
       menu, Select mostra la guida ai comandi.
+- [x] **Demo con tutti i widget**: schermata Widgets (pulsanti, toggle,
+      radio, combo box, slider orizzontali / verticali / a passi, numeri,
+      campi di testo anche multi-riga e password, menu con sottomenu, colore,
+      griglia, striscia a scorrimento orizzontale, sezioni richiudibili,
+      sezione disattivata, finestra flottante) e barra delle schede. Due test
+      la percorrono con Next e con Giù: nessun widget blocca il focus (lo
+      slider verticale tiene Su / Giù per scelta di egui: si esce con
+      Sinistra / Destra).
 - [ ] Adattatori per altri framework sopra lo stesso core: rimandati finché
       non serve un framework preciso. Il core (`Action`, ripetizione, stick)
       e `GamepadInput` sono già indipendenti da egui.

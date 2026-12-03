@@ -279,9 +279,22 @@ cargo run --example demo                    # focus from the start
 cargo run --example demo -- --pointer-first # focus on first arrow press
 ```
 
-The demo has buttons, a text field, a slider, checkboxes, a scrolling list,
-a modal dialog and a controls screen (button remapping, haptic feedback).
-Haptic feedback is on in the demo. None of
+The demo has four screens, switched with LT / RT, Alt + Left / Right or the
+tab bar:
+
+- **Settings**: a small settings page with a modal dialog.
+- **Widgets**: every kind of egui widget, each section testing a case for
+  keyboard and gamepad: buttons and toggles, radios and a combo box,
+  sliders (horizontal, vertical, stepped) and number boxes, text fields
+  (single line, password, multi-line), menus and a colour picker, a grid,
+  a horizontally scrolling strip, collapsing sections, a disabled section
+  and a floating window.
+- **Library**: a long scrolling list.
+- **Controls**: button remapping and haptic feedback.
+
+Start opens a menu and Select a guide to the controls. Haptic feedback is
+on in the demo. Its tests, run by `cargo test`, walk the Widgets screen
+with Next and with Down, checking that nothing traps the focus. None of
 its UI code is gamepad-specific.
 
 It also runs in the browser: see [web/README.md](web/README.md).

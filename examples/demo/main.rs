@@ -16,6 +16,8 @@
 //! In the browser: see `web/README.md`. Add `?pointer-first` to the URL for
 //! the pointer-first variant.
 
+mod widgets;
+
 use eframe::egui;
 use egui_pad::{Action, ButtonMap, EguiPad, FeedbackEvent, InputModality, PadConfig, Rumble};
 
@@ -78,13 +80,28 @@ fn main() {
 enum Screen {
     #[default]
     Main,
+    Widgets,
     Library,
     Controls,
 }
 
 impl Screen {
     /// The screens as tabs, in the order LT / RT go through them.
-    const TABS: [Screen; 3] = [Screen::Main, Screen::Library, Screen::Controls];
+    const TABS: [Screen; 4] = [
+        Screen::Main,
+        Screen::Widgets,
+        Screen::Library,
+        Screen::Controls,
+    ];
+
+    fn title(self) -> &'static str {
+        match self {
+            Screen::Main => "Settings",
+            Screen::Widgets => "Widgets",
+            Screen::Library => "Library",
+            Screen::Controls => "Controls",
+        }
+    }
 
     /// The tab `step` places after this one, wrapping around.
     fn tab(self, step: isize) -> Screen {
@@ -106,6 +123,8 @@ struct Demo {
     menu_open: bool,
     /// The controls guide toggled with Select.
     show_help: bool,
+    /// The screen with every kind of widget.
+    widgets: widgets::Widgets,
     /// The action waiting for a gamepad button on the Controls screen.
     binding: Option<Action>,
     /// The result of the last vibration test.
@@ -126,6 +145,7 @@ impl Default for Demo {
             confirm_reset: false,
             menu_open: false,
             show_help: false,
+            widgets: widgets::Widgets::default(),
             binding: None,
             vibration: None,
             last_feedback: None,
@@ -189,6 +209,16 @@ impl eframe::App for Demo {
             ui.label(format!("Input: {device} · {pad}{editing}{feedback}"));
         });
 
+        // The tabs: clickable, and followed by LT / RT and Alt + Left / Right.
+        egui::Panel::top("tabs").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for screen in Screen::TABS {
+                    ui.selectable_value(&mut self.screen, screen, screen.title());
+                }
+                ui.weak("LT / RT or Alt + Left / Right");
+            });
+        });
+
         if self.show_help {
             egui::Panel::top("help").show(ui, |ui| {
                 ui.label(
@@ -202,10 +232,13 @@ impl eframe::App for Demo {
         egui::CentralPanel::default().show(ui, |ui| {
             ui.push_id(self.screen, |ui| match self.screen {
                 Screen::Main => self.main_screen(ui),
+                Screen::Widgets => self.widgets.ui(ui),
                 Screen::Library => self.library_screen(ui),
                 Screen::Controls => self.controls_screen(ui),
             });
         });
+
+        self.widgets.window(&ctx);
 
         if self.confirm_reset {
             self.reset_dialog(&ctx);
@@ -243,6 +276,9 @@ impl Demo {
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
+            if ui.button("Widgets →").clicked() {
+                self.screen = Screen::Widgets;
+            }
             if ui.button("Open library →").clicked() {
                 self.screen = Screen::Library;
             }
@@ -264,6 +300,7 @@ impl Demo {
             ui.heading("Menu");
             for (name, screen) in [
                 ("Settings", Screen::Main),
+                ("Widgets", Screen::Widgets),
                 ("Library", Screen::Library),
                 ("Controls", Screen::Controls),
             ] {

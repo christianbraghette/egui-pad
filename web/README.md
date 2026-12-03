@@ -1,6 +1,6 @@
 # egui-pad demo in the browser
 
-The demo in `examples/demo.rs` also runs on the web. gilrs reads gamepads
+The demo in `examples/demo/` also runs on the web. gilrs reads gamepads
 there through the browser's Gamepad API.
 
 ## Build
